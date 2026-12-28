@@ -5,31 +5,35 @@ plugins {
 
 android {
     namespace = "sh.hnet.comfychair"
-    compileSdk = 37
+    compileSdk {
+        // 37.2: Compose 1.13 (BOM 2026.11.01) needs at least 37.1
+        version = release(37) { minorApiLevel = 2 }
+    }
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "sh.hnet.comfychair"
         minSdk = 33
+        // 36, not the family's 37: Android 17 blocks local network traffic of apps targeting 37 without ACCESS_LOCAL_NETWORK, and ComfyUI servers are mostly on the local network (owner's decision pending, 6.12.2026)
         targetSdk = 36
-        versionCode = 46
-        versionName = "v0.9.5"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 50
+        versionName = "v0.10.1"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: unused code and resources out, the rest renamed (rules in proguard-rules.pro), as the family's apps
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
     // AGP 9.5 prepares Compose previews for every variant, which needs the app's resources in unit tests
     testOptions {
@@ -38,6 +42,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    androidResources {
+        generateLocaleConfig = true
+        // Libraries' translations limited to the app's languages; the libraries' Chinese is per region, so all three are kept
+        localeFilters += listOf("en", "de", "es", "fr", "pl", "zh", "zh-rCN", "zh-rTW", "zh-rHK")
     }
     dependenciesInfo {
         includeInApk = false
@@ -50,15 +59,9 @@ android {
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
-    }
-}
-
 // Disable baseline profile generation for F-Droid reproducible builds
 // https://f-droid.org/docs/Reproducible_Builds/
-tasks.whenTaskAdded {
+tasks.configureEach {
     if (name.contains("ArtProfile")) {
         enabled = false
     }
@@ -66,10 +69,6 @@ tasks.whenTaskAdded {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.core.splashscreen)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.material)
-    implementation(libs.androidx.activity)
 
     // OkHttp for HTTP/HTTPS requests and WebSocket communication
     implementation(libs.okhttp)
@@ -82,13 +81,13 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.compose.runtime)
-    implementation(libs.compose.ui.text.google.fonts)
     implementation(libs.androidx.activity.compose)
     debugImplementation(libs.compose.ui.tooling)
 
     // Lifecycle and ViewModel for Compose
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.lifecycle.process)
     implementation(libs.work.runtime.ktx)
 
     // Navigation Compose
@@ -96,7 +95,6 @@ dependencies {
 
     // Media3 for video playback
     implementation(libs.media3.exoplayer)
-    implementation(libs.media3.ui)
     implementation(libs.media3.ui.compose)
 
     // Markdown parsing
@@ -104,14 +102,12 @@ dependencies {
     implementation(libs.commonmark.ext.gfm.strikethrough)
     implementation(libs.commonmark.ext.gfm.tables)
 
-    // Security (encrypted SharedPreferences)
+    // Security (encrypted SharedPreferences for fork media-deletion credentials)
     implementation(libs.androidx.security.crypto)
 
+    testImplementation(libs.junit)
     testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
     testImplementation(libs.org.json)
-    testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
 }
 
 /**

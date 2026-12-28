@@ -23,6 +23,7 @@ import sh.hnet.comfychair.cache.MediaCache
 import sh.hnet.comfychair.cache.MediaCacheKey
 import sh.hnet.comfychair.connection.ConnectionManager
 import sh.hnet.comfychair.repository.GalleryRepository
+import sh.hnet.comfychair.ui.components.SharedVideoPlayer
 import sh.hnet.comfychair.ui.components.SourceMedia
 import sh.hnet.comfychair.ui.components.mediaOriginKey
 import sh.hnet.comfychair.ui.components.readShownVideo
@@ -34,7 +35,6 @@ import sh.hnet.comfychair.util.MediaExport
 import sh.hnet.comfychair.model.ServerImage
 import sh.hnet.comfychair.model.ServerImageDiscovery
 import sh.hnet.comfychair.util.VideoFrames
-import sh.hnet.comfychair.ui.components.SharedVideoPlayer
 
 /**
  * Viewer mode
@@ -176,6 +176,7 @@ class MediaViewerViewModel : ViewModel() {
     private val _isOpen = MutableStateFlow(false)
     val isOpen: StateFlow<Boolean> = _isOpen.asStateFlow()
     private var onClosed: ((String?) -> Unit)? = null
+    private var onPage: ((MediaViewerItem) -> Unit)? = null
     /** Where a single item was opened from (its media origin), for the flight back. */
     private var singleOriginKey: String? = null
 
@@ -183,6 +184,7 @@ class MediaViewerViewModel : ViewModel() {
      * Open the viewer over the main activity.
      *
      * @param onClosed Called on close with the file name of the item shown last (the list shrinks on deletion)
+     * @param onPage Called with each item shown after the first, e.g. for the list under the viewer to follow it
      */
     fun open(
         context: Context,
@@ -192,7 +194,8 @@ class MediaViewerViewModel : ViewModel() {
         singleBitmap: Bitmap? = null,
         singleVideoUri: Uri? = null,
         originKey: String? = null,
-        onClosed: (String?) -> Unit = {}
+        onClosed: (String?) -> Unit = {},
+        onPage: (MediaViewerItem) -> Unit = {}
     ) {
         // A new session: nothing from the previous one carries over
         commitPendingDeletion()
@@ -201,6 +204,7 @@ class MediaViewerViewModel : ViewModel() {
         _isLoadingMetadata.value = false
         _hasDeletedItems.value = false
         this.onClosed = onClosed
+        this.onPage = onPage
         singleOriginKey = originKey
         initialize(context, mode, items, initialIndex, singleBitmap, singleVideoUri)
         _isOpen.value = true
@@ -221,6 +225,7 @@ class MediaViewerViewModel : ViewModel() {
         _currentMetadata.value = null
         onClosed?.invoke(lastShown)
         onClosed = null
+        onPage = null
         // The gallery already dropped the deleted jobs; refresh to match the server
         if (deleted) GalleryRepository.getInstance().refresh()
     }
@@ -272,6 +277,7 @@ class MediaViewerViewModel : ViewModel() {
 
         val item = state.items[index]
         val key = item.toCacheKey()
+        onPage?.invoke(item)
 
         // Update image cache priorities based on new position
         updateCachePrioritiesForIndex(index)
@@ -593,6 +599,8 @@ class MediaViewerViewModel : ViewModel() {
             currentVideoUri = null,
             isLoading = true
         )
+        // Another item shown after a deletion or its Undo: the list under the viewer follows it too
+        items.getOrNull(index)?.let { onPage?.invoke(it) }
         viewModelScope.launch { _events.emit(MediaViewerEvent.ItemDeleted) }
         loadCurrentItem()
     }

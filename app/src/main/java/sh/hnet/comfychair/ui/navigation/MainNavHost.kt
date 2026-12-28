@@ -1,13 +1,11 @@
 package sh.hnet.comfychair.ui.navigation
 
-import sh.hnet.comfychair.ui.components.generation.SourceSwitchOverlay
-import sh.hnet.comfychair.ui.components.generation.SourceSwitchAnchors
-import sh.hnet.comfychair.ui.components.generation.LocalSourceSwitchAnchors
 import android.annotation.SuppressLint
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +16,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -55,6 +55,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.comfychair.R
@@ -64,6 +65,7 @@ import sh.hnet.comfychair.queue.JobRegistry
 import sh.hnet.comfychair.queue.JobStatus
 import sh.hnet.comfychair.ui.components.ErrorSnackbars
 import sh.hnet.comfychair.ui.components.LocalAppSnackbarHostState
+import sh.hnet.comfychair.ui.components.LocalAppSnackbarScope
 import sh.hnet.comfychair.ui.components.LocalCoveredByMediaViewer
 import sh.hnet.comfychair.ui.components.LocalMediaOrigins
 import sh.hnet.comfychair.ui.components.LocalMediaViewer
@@ -75,20 +77,26 @@ import sh.hnet.comfychair.ui.components.SourceMedia
 import sh.hnet.comfychair.ui.components.SourceTarget
 import sh.hnet.comfychair.ui.components.UseAsSource
 import sh.hnet.comfychair.ui.components.WhatsNew
+import sh.hnet.comfychair.ui.components.generation.LocalSourceSwitchAnchors
+import sh.hnet.comfychair.ui.components.generation.SourceSwitchAnchors
+import sh.hnet.comfychair.ui.components.generation.SourceSwitchOverlay
+import sh.hnet.comfychair.ui.components.shared.FORM_PAGE_SNACKBAR_LIFT
+import sh.hnet.comfychair.ui.components.shared.LocalSnackbarLift
 import sh.hnet.comfychair.ui.screens.AboutSettingsScreen
 import sh.hnet.comfychair.ui.screens.GalleryScreen
 import sh.hnet.comfychair.ui.screens.ImageToImageScreen
 import sh.hnet.comfychair.ui.screens.ImageToVideoScreen
 import sh.hnet.comfychair.ui.screens.MaterialLibraryScreen
+import sh.hnet.comfychair.ui.screens.LicenseSettingsScreen
+import sh.hnet.comfychair.ui.screens.LicensesSettingsScreen
+import sh.hnet.comfychair.ui.screens.ServerImportScreen
 import sh.hnet.comfychair.ui.screens.ServerSettingsScreen
 import sh.hnet.comfychair.ui.screens.SettingsRootScreen
 import sh.hnet.comfychair.ui.screens.TextToImageScreen
 import sh.hnet.comfychair.ui.screens.TextToVideoScreen
 import sh.hnet.comfychair.ui.screens.VideoToVideoScreen
-import sh.hnet.comfychair.ui.screens.LicenseSettingsScreen
 import sh.hnet.comfychair.ui.screens.WhatsNewSettingsScreen
 import sh.hnet.comfychair.ui.screens.WorkflowDetailPage
-import sh.hnet.comfychair.ui.screens.ServerImportScreen
 import sh.hnet.comfychair.ui.screens.WorkflowsSettingsScreen
 import sh.hnet.comfychair.ui.screens.settings.BackupSettingsPage
 import sh.hnet.comfychair.ui.screens.settings.CacheSettingsPage
@@ -237,7 +245,17 @@ fun MainNavHost(
         }
     }
     val transitions = rememberScreenTransitions()
+    val tabReselects = remember { MutableSharedFlow<MainRoute>(extraBufferCapacity = 1) }
+    // A screen shown anew has started its transition by the time its entry is current
+    LaunchedEffect(currentEntry?.id) { transitions.reopening = false }
     val snackbarHostState = remember { SnackbarHostState() }
+    // A showing snackbar's height, which a page's floating button rises by (LocalSnackbarLift): the Scaffold moves only
+    // its own FAB slot, and the pages draw theirs themselves
+    val density = LocalDensity.current
+    var snackbarHeight by remember { mutableStateOf(0.dp) }
+    val snackbarLift = if (snackbarHostState.currentSnackbarData != null) snackbarHeight else 0.dp
+    val onGenerationScreen = currentScreen != null && currentScreen != MainRoute.Gallery && currentScreen != MainRoute.Settings
+    val generationLift by animateDpAsState(if (onGenerationScreen) FORM_PAGE_SNACKBAR_LIFT else 0.dp, MaterialTheme.motionScheme.defaultSpatialSpec())
     // Read when a result arrives, not when the collector started
     val shownScreen by rememberUpdatedState(currentScreen)
     LaunchedEffect(Unit) {
@@ -283,7 +301,8 @@ fun MainNavHost(
     CompositionLocalProvider(
         LocalMediaViewer provides mediaViewer,
         LocalMediaOrigins provides mediaOrigins,
-        LocalAppSnackbarHostState provides snackbarHostState
+        LocalAppSnackbarHostState provides snackbarHostState,
+        LocalAppSnackbarScope provides scope
     ) {
         Box(Modifier.fillMaxSize()) {
             // Video players under the viewer step aside while it's open (the player is shared)
@@ -300,21 +319,40 @@ fun MainNavHost(
                                 lastImageRoute = mainRouteOf(lastImageRoute) ?: MainRoute.TextToImage,
                                 lastVideoRoute = mainRouteOf(lastVideoRoute) ?: MainRoute.TextToVideo,
                                 ownJobs = ownJobsPerTab,
-                                unseenResults = unseenResults.toSet()
+                                unseenResults = unseenResults.toSet(),
+                                onReopen = { route ->
+                                    if (currentEntry?.destination?.route == route.route) {
+                                        // On the screen itself: it scrolls back to its top
+                                        tabReselects.tryEmit(route)
+                                    } else {
+                                        transitions.reopening = true
+                                        navController.reopenScreen(route)
+                                    }
+                                }
                             )
                         }
                     },
                     snackbarHost = {
-                        // Above the generation screens' controls (prompt and Generate), so it doesn't cover them
-                        SnackbarHost(snackbarHostState) { data ->
-                            // Rounded and inset like the preview; standard snackbar colours
-                            Snackbar(data, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.padding(horizontal = 12.dp))
+                        // Above the generation screens' Generate row (16 dp under it, its 56 dp, 16 dp above), as over a form
+                        // page's button (the family's decision of 28 Nov 2026): the Scaffold puts it on the navigation bar,
+                        // where it covered Generate. An offset, not padding: the spatial spring overshoots below zero
+                        SnackbarHost(snackbarHostState, Modifier.offset { IntOffset(0, -generationLift.coerceAtLeast(0.dp).roundToPx()) }) { data ->
+                            // Rounded and inset like the preview; standard snackbar colors
+                            Snackbar(
+                                data,
+                                shape = MaterialTheme.shapes.extraLarge,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .onSizeChanged { snackbarHeight = with(density) { it.height.toDp() } }
+                            )
                         }
                     },
                     modifier = modifier.imePadding()
                 ) { paddingValues ->
                     // The source switch shows the other screens of its tab
                     CompositionLocalProvider(
+                        LocalSnackbarLift provides snackbarLift,
+                        LocalTabReselects provides tabReselects,
                         LocalScreenNavigator provides { route: MainRoute -> navController.navigateToScreen(route) },
                         LocalSourceSwitchAnchors provides sourceSwitchAnchors
                     ) {
@@ -407,29 +445,31 @@ fun MainNavHost(
                                         }
                                     )
                                 }
-                            // The app's and the data's topic pages
-                            val back: () -> Unit = { navController.popBackStack() }
-                            composable(SettingsRoute.Connection.route) { ConnectionSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.Generation.route) { GenerationSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.MediaPrivacy.route) { MediaPrivacySettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.Language.route) { LanguageSettingsPage(back) }
-                            composable(SettingsRoute.WorkflowEditor.route) { WorkflowEditorSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.Materials.route) {
-                                MaterialLibraryScreen(viewModel = materialLibraryViewModel)
-                            }
-                            composable(SettingsRoute.Backup.route) { BackupSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.Cache.route) { CacheSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.DebugLog.route) { DebugLogSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.Reset.route) { ResetSettingsPage(settingsViewModel, back) }
-                            composable(SettingsRoute.About.route) {
-                                AboutSettingsScreen(
-                                    onNavigateBack = back,
-                                    onOpenWhatsNew = { navController.navigate(SettingsRoute.WhatsNew.route) },
-                                    onOpenLicense = { navController.navigate(SettingsRoute.License.route) }
-                                )
-                            }
-                            composable(SettingsRoute.WhatsNew.route) { WhatsNewSettingsScreen(back) }
-                            composable(SettingsRoute.License.route) { LicenseSettingsScreen(back) }
+                                // The app's and the data's topic pages
+                                val back: () -> Unit = { navController.popBackStack() }
+                                composable(SettingsRoute.Connection.route) { ConnectionSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.Generation.route) { GenerationSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.MediaPrivacy.route) { MediaPrivacySettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.Language.route) { LanguageSettingsPage(back) }
+                                composable(SettingsRoute.WorkflowEditor.route) { WorkflowEditorSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.Materials.route) {
+                                    MaterialLibraryScreen(viewModel = materialLibraryViewModel)
+                                }
+                                composable(SettingsRoute.Backup.route) { BackupSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.Cache.route) { CacheSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.DebugLog.route) { DebugLogSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.Reset.route) { ResetSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.About.route) {
+                                    AboutSettingsScreen(
+                                        onNavigateBack = back,
+                                        onOpenWhatsNew = { navController.navigate(SettingsRoute.WhatsNew.route) },
+                                        onOpenLicense = { navController.navigate(SettingsRoute.License.route) },
+                                        onOpenLicenses = { navController.navigate(SettingsRoute.Licenses.route) }
+                                    )
+                                }
+                                composable(SettingsRoute.WhatsNew.route) { WhatsNewSettingsScreen(back) }
+                                composable(SettingsRoute.License.route) { LicenseSettingsScreen(back) }
+                                composable(SettingsRoute.Licenses.route) { LicensesSettingsScreen(back) }
 
                                 composable(MainRoute.ImageToVideo.route) {
                                     ImageToVideoScreen(
@@ -472,7 +512,8 @@ fun MainNavHost(
  * Transitions between screens, timed by the theme's (standard) motion scheme:
  * - another tab: fade through (the old screen fades out quickly, the new one fades in growing slightly);
  * - another source in the same tab: a quick crossfade, as it's a choice within one place;
- * - Settings list and its pages: shared axis X (the page comes in from the end, and goes back there on Back).
+ * - Settings list and its pages: shared axis X (the page comes in from the end, and goes back there on Back);
+ * - a screen shown anew from its tab (tapped again): as another tab.
  */
 private class ScreenTransitions(
     private val fastFade: FiniteAnimationSpec<Float>,
@@ -483,7 +524,11 @@ private class ScreenTransitions(
 ) {
     private enum class Kind { TAB, SOURCE, AXIS }
 
+    /** A screen shown anew from its tab ([reopenScreen]): entered as from another tab; cleared once it's shown */
+    var reopening = false
+
     private fun kind(from: String?, to: String?): Kind {
+        if (reopening) return Kind.TAB
         val fromScreen = mainRouteOf(from)
         val toScreen = mainRouteOf(to)
         return when {

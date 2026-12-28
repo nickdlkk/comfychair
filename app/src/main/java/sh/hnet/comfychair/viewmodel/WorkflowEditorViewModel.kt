@@ -23,6 +23,7 @@ import sh.hnet.comfychair.model.CustomFields
 import sh.hnet.comfychair.model.FieldTarget
 import sh.hnet.comfychair.model.FieldValueType
 import sh.hnet.comfychair.model.NodeAttributeEdits
+import sh.hnet.comfychair.model.WorkflowValues
 import sh.hnet.comfychair.storage.WorkflowValuesStorage
 import sh.hnet.comfychair.util.ConnectionValidator
 import sh.hnet.comfychair.util.DebugLogger
@@ -49,7 +50,6 @@ import sh.hnet.comfychair.workflow.OutputSlot
 import sh.hnet.comfychair.workflow.PendingMappedLink
 import sh.hnet.comfychair.workflow.SlotPosition
 import sh.hnet.comfychair.workflow.SubgraphEditing
-import sh.hnet.comfychair.workflow.uniqueName
 import sh.hnet.comfychair.workflow.SubgraphLevelInfo
 import sh.hnet.comfychair.workflow.SubgraphLevels
 import sh.hnet.comfychair.workflow.Subgraphs
@@ -68,6 +68,7 @@ import sh.hnet.comfychair.workflow.changedInputNames
 import sh.hnet.comfychair.workflow.getEffectiveDefault
 import sh.hnet.comfychair.workflow.nodeCategoryOf
 import sh.hnet.comfychair.workflow.sortInputsForLayout
+import sh.hnet.comfychair.workflow.uniqueName
 import sh.hnet.comfychair.workflow.workflowValueOf
 
 /**
@@ -76,10 +77,10 @@ import sh.hnet.comfychair.workflow.workflowValueOf
 sealed class WorkflowEditorEvent {
     /** [customFieldsJson]: the workflow's custom fields after mapping (made, changed or deleted during import; none is an empty list) */
     data class MappingConfirmed(val mappingsJson: String, val customFieldsJson: String? = null) : WorkflowEditorEvent()
-    object MappingCancelled : WorkflowEditorEvent()
+    object MappingCanceled : WorkflowEditorEvent()
     data class WorkflowCreated(val workflowId: String) : WorkflowEditorEvent()
     data class WorkflowUpdated(val workflowId: String) : WorkflowEditorEvent()
-    object CreateCancelled : WorkflowEditorEvent()
+    object CreateCanceled : WorkflowEditorEvent()
 }
 
 /**
@@ -705,7 +706,7 @@ class WorkflowEditorViewModel : ViewModel() {
      */
     fun cancelMapping() {
         viewModelScope.launch {
-            _events.emit(WorkflowEditorEvent.MappingCancelled)
+            _events.emit(WorkflowEditorEvent.MappingCanceled)
         }
     }
 
@@ -757,7 +758,7 @@ class WorkflowEditorViewModel : ViewModel() {
             DiscardAction.EXIT_EDIT_MODE -> exitEditMode()
             DiscardAction.CLOSE_EDITOR -> {
                 viewModelScope.launch {
-                    _events.emit(WorkflowEditorEvent.CreateCancelled)
+                    _events.emit(WorkflowEditorEvent.CreateCanceled)
                 }
             }
         }
@@ -784,7 +785,7 @@ class WorkflowEditorViewModel : ViewModel() {
             showDiscardConfirmation(DiscardAction.CLOSE_EDITOR)
         } else {
             viewModelScope.launch {
-                _events.emit(WorkflowEditorEvent.CreateCancelled)
+                _events.emit(WorkflowEditorEvent.CreateCanceled)
             }
         }
     }
@@ -798,7 +799,7 @@ class WorkflowEditorViewModel : ViewModel() {
             showDiscardConfirmation(DiscardAction.CLOSE_EDITOR)
         } else {
             viewModelScope.launch {
-                _events.emit(WorkflowEditorEvent.CreateCancelled)
+                _events.emit(WorkflowEditorEvent.CreateCanceled)
             }
         }
     }
@@ -1166,7 +1167,7 @@ class WorkflowEditorViewModel : ViewModel() {
         }
         // With subgraphs: found on the nodes that run, shown on the instances (which may get values promoted)
         val stored = JSONObject(serializer.serializeWithWrapper(graph))
-        val flat = populateNodeOutputs(parser.parse(Subgraphs.flatten(stored).toString(), graph.name, graph.description))
+        val flat = populateNodeOutputs(parser.parse(Subgraphs.flatten(stored).toString(), graph.name, graph.description), sockets = false)
         val state = FieldMappingAnalyzer.toExposedView(
             FieldMappingAnalyzer.createFieldMappingState(context, flat, type, ConnectionManager.nodeTypeRegistry),
             stored
@@ -1279,7 +1280,7 @@ class WorkflowEditorViewModel : ViewModel() {
             val error = result.exceptionOrNull()
             DebugLogger.e(TAG, "confirmMappingAndSave: Save failed: ${Obfuscator.error(error)}")
             viewModelScope.launch {
-                _events.emit(WorkflowEditorEvent.CreateCancelled)
+                _events.emit(WorkflowEditorEvent.CreateCanceled)
             }
         }
     }
@@ -1305,8 +1306,12 @@ class WorkflowEditorViewModel : ViewModel() {
      * Populate node outputs using the node type registry.
      * Adds output types to each node based on its class type.
      */
-    private fun populateNodeOutputs(graph: WorkflowGraph): WorkflowGraph =
-        WorkflowGraphPreparation.populateNodeOutputs(graph, registryFor(graph))
+    /** Outputs from the definitions, and with [sockets] the free sockets a file left out (drawing and editing). */
+    private fun populateNodeOutputs(graph: WorkflowGraph, sockets: Boolean = true): WorkflowGraph =
+        registryFor(graph).let { registry ->
+            WorkflowGraphPreparation.populateNodeOutputs(graph, registry)
+                .let { if (sockets) WorkflowGraphPreparation.addMissingSockets(it, registry) else it }
+        }
 
     /**
      * Set the canvas size for proper centering calculations
@@ -1429,7 +1434,7 @@ class WorkflowEditorViewModel : ViewModel() {
     }
 
     /**
-     * Fit the entire graph into the free area, centred
+     * Fit the entire graph into the free area, centered
      */
     private fun fitToScreen() {
         val transform = GraphViewportCalculator.fitToScreen(_uiState.value.graphBounds, freeArea()) ?: return
@@ -1502,7 +1507,7 @@ class WorkflowEditorViewModel : ViewModel() {
             DebugLogger.w(TAG, "loadNodeAttributeEdits: No storage")
             return emptyMap()
         }
-        val serverId = sh.hnet.comfychair.connection.ConnectionManager.currentServerId ?: run {
+        val serverId = ConnectionManager.currentServerId ?: run {
             DebugLogger.w(TAG, "loadNodeAttributeEdits: No serverId (ConnectionManager.currentServerId is null)")
             return emptyMap()
         }
@@ -1863,7 +1868,7 @@ class WorkflowEditorViewModel : ViewModel() {
     /**
      * Get a note by ID.
      */
-    fun getNote(noteId: Int): sh.hnet.comfychair.workflow.WorkflowNote? {
+    fun getNote(noteId: Int): WorkflowNote? {
         return mutableGraph?.let { NoteManager.getNote(it, noteId) }
     }
 
@@ -1928,7 +1933,7 @@ class WorkflowEditorViewModel : ViewModel() {
             DebugLogger.w(TAG, "saveNodeAttributeEdits: No storage, skipping save")
             return
         }
-        val serverId = sh.hnet.comfychair.connection.ConnectionManager.currentServerId ?: run {
+        val serverId = ConnectionManager.currentServerId ?: run {
             DebugLogger.w(TAG, "saveNodeAttributeEdits: No serverId (ConnectionManager.currentServerId is null), skipping save")
             return
         }
@@ -1955,7 +1960,7 @@ class WorkflowEditorViewModel : ViewModel() {
             storage.saveValues(
                 serverId,
                 workflowId,
-                sh.hnet.comfychair.model.WorkflowValues(
+                WorkflowValues(
                     nodeAttributeEdits = editsJson
                 )
             )
@@ -2447,7 +2452,7 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // First pass: add all literal (editable) inputs
         nodeType.inputs.forEach { inputDef ->
-            val isConnectionType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
+            val isConnectionType = ConnectionValidator.isConnectionType(inputDef.type)
 
             if (!isConnectionType && !inputDef.forceInput) {
                 // Literal input: add with default value
@@ -2457,7 +2462,7 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // Second pass: add all connection-type inputs (slots)
         nodeType.inputs.forEach { inputDef ->
-            val isConnectionType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
+            val isConnectionType = ConnectionValidator.isConnectionType(inputDef.type)
 
             if (isConnectionType || inputDef.forceInput) {
                 // Connection-type input: add as unconnected slot
@@ -2561,11 +2566,16 @@ class WorkflowEditorViewModel : ViewModel() {
         // Get output type from registry
         val outputType = nodeTypeRegistry.getOutputType(sourceNode.classType, outputSlot.outputIndex)
 
+        // A switch carrying one kind of output stands for it (its matched type resolved)
+        val matched = matchedOutputOf(graph, sourceNode, outputType)
         // Calculate all valid input slots (from a strip's add socket: the nodes inside only)
-        val validInputs = calculateValidInputSlots(
+        val validInputs = ConnectionValidator.calculateValidInputSlots(
+            graph = graph,
             sourceNodeId = sourceNode.id,
-            outputType = outputType,
-            graph = graph
+            outputType = matched?.type ?: outputType,
+            nodeTypeRegistry = nodeTypeRegistry,
+            outputOptions = matched?.options ?: outputOptionsOf(sourceNode, outputSlot.outputIndex),
+            fromSubgraphInput = SubgraphLevels.isPortNode(sourceNode)
         ).filterNot { slot -> SubgraphLevels.isAddSocket(outputSlot.slotName) && graph.nodes.any { it.id == slot.nodeId && SubgraphLevels.isPortNode(it) } }
 
         // Update the output slot with resolved type
@@ -2575,7 +2585,8 @@ class WorkflowEditorViewModel : ViewModel() {
             connectionModeState = ConnectionModeState(
                 direction = ConnectionDirection.OUTPUT_TO_INPUT,
                 sourceSlot = resolvedOutputSlot,
-                validTargetSlots = validInputs
+                validTargetSlots = validInputs,
+                shownType = matched?.type
             )
         )
     }
@@ -2597,10 +2608,12 @@ class WorkflowEditorViewModel : ViewModel() {
             ?: nodeTypeRegistry.getInputType(targetNode.classType, inputSlot.slotName)
 
         // Calculate all valid output slots (from a strip's add socket: the nodes inside only)
-        val validOutputs = calculateValidOutputSlots(
+        val validOutputs = ConnectionValidator.calculateValidOutputSlots(
+            graph = graph,
             targetNodeId = targetNode.id,
             inputType = inputType,
-            graph = graph
+            nodeTypeRegistry = nodeTypeRegistry,
+            listInput = ConnectionValidator.linkableList(nodeTypeRegistry.getNodeDefinition(targetNode.classType), inputSlot.slotName)
         ).filterNot { slot -> SubgraphLevels.isAddSocket(inputSlot.slotName) && graph.nodes.any { it.id == slot.nodeId && SubgraphLevels.isPortNode(it) } }
 
         // Update the input slot with resolved type
@@ -2709,7 +2722,9 @@ class WorkflowEditorViewModel : ViewModel() {
             ConnectionDirection.INPUT_TO_OUTPUT -> targetSlot to connection.sourceSlot
         }
         val fieldKey = mappedFieldOf(inputSlot)
-        if (fieldKey == null) {
+        // A new input of the subgraph takes the field along (addSubgraphInput): nothing to ask
+        val toNewInput = outputSlot.nodeId == SubgraphLevels.INPUTS_ID && SubgraphLevels.isAddSocket(outputSlot.slotName)
+        if (fieldKey == null || toNewInput) {
             connectToTarget(targetSlot)
             return
         }
@@ -2974,38 +2989,37 @@ class WorkflowEditorViewModel : ViewModel() {
     }
 
     /**
-     * Calculate all valid input slots for a given output.
-     * Delegates to ConnectionValidator utility.
+     * The output a switch's output of matched type stands for: the one kind of output its linked inputs of matched
+     * type get (its type, and its options when it's a list); null when that isn't one kind, or for any other output.
+     * Its targets are then those of that output, as ComfyUI's frontend gives the switch that type.
      */
-    private fun calculateValidInputSlots(
-        sourceNodeId: String,
-        outputType: String?,
-        graph: MutableWorkflowGraph
-    ): List<SlotPosition> {
-        return ConnectionValidator.calculateValidInputSlots(
-            graph = graph,
-            sourceNodeId = sourceNodeId,
-            outputType = outputType,
-            nodeTypeRegistry = nodeTypeRegistry
-        )
+    private fun matchedOutputOf(graph: MutableWorkflowGraph, node: WorkflowNode, outputType: String?): OutputSlot? {
+        if (outputType?.startsWith(MATCH_TYPE_PREFIX) != true) return null
+        val definition = nodeTypeRegistry.getNodeDefinition(node.classType)
+        return node.inputs.entries.mapNotNull { (name, value) ->
+            val link = value as? InputValue.Connection ?: return@mapNotNull null
+            if (definition?.inputs?.find { it.name == name }?.type?.startsWith(MATCH_TYPE_PREFIX) != true) return@mapNotNull null
+            val source = graph.nodes.find { it.id == link.sourceNodeId } ?: return@mapNotNull null
+            val output = source.outputs.getOrNull(link.outputIndex) ?: return@mapNotNull null
+            OutputSlot(output.type, "", outputOptionsOf(source, link.outputIndex))
+        }.distinctBy { it.type to it.options }.singleOrNull()?.takeUnless { it.type == "*" || it.type.startsWith(MATCH_TYPE_PREFIX) }
     }
 
-    /**
-     * Calculate all valid output slots for a given input.
-     * Delegates to ConnectionValidator utility.
-     */
-    private fun calculateValidOutputSlots(
-        targetNodeId: String,
-        inputType: String?,
-        graph: MutableWorkflowGraph
-    ): List<SlotPosition> {
-        return ConnectionValidator.calculateValidOutputSlots(
-            graph = graph,
-            targetNodeId = targetNodeId,
-            inputType = inputType,
-            nodeTypeRegistry = nodeTypeRegistry
-        )
-    }
+    /** The options output [outputIndex] of [node] carries when it is a list, else null. */
+    private fun outputOptionsOf(node: WorkflowNode, outputIndex: Int): List<String>? =
+        node.outputs.getOrNull(outputIndex)?.options ?: nodeTypeRegistry.getOutputOptions(node.classType, outputIndex)
+
+    /** The options the held output [slot] carries when it is a list (for a node added to it), else null. */
+    fun heldSocketOptions(slot: SlotPosition): List<String>? =
+        mutableGraph?.nodes?.find { it.id == slot.nodeId }?.takeIf { slot.isOutput }?.let { outputOptionsOf(it, slot.outputIndex) }
+
+    /** The held input [slot] when it is a list (for a node added to it), else null. */
+    fun heldSocketList(slot: SlotPosition): InputDefinition? = if (slot.isOutput) null else
+        mutableGraph?.nodes?.find { it.id == slot.nodeId }?.let { ConnectionValidator.linkableList(nodeTypeRegistry.getNodeDefinition(it.classType), slot.slotName) }
+
+    /** Whether the held socket [slot] is an output of a level's Inputs strip (a subgraph's input). */
+    fun heldSocketIsSubgraphInput(slot: SlotPosition): Boolean =
+        slot.isOutput && mutableGraph?.nodes?.find { it.id == slot.nodeId }?.let(SubgraphLevels::isPortNode) == true
 
     // ===========================================
     // Long-Press Connection Mode (Filtered Node Browser)
@@ -3051,11 +3065,8 @@ class WorkflowEditorViewModel : ViewModel() {
         val sourceSlot = _uiState.value.longPressSourceSlot ?: return
         val sourceType = sourceSlot.slotType ?: return
 
-        // Find compatible inputs (connection types only, not literals)
-        val compatibleInputs = nodeType.inputs.filter { input ->
-            isConnectionType(input.type) &&
-            ConnectionValidator.isTypeCompatible(sourceType, input.type)
-        }
+        // Inputs the held output can feed: sockets of its type, and lists that take it
+        val compatibleInputs = ConnectionValidator.inputsTaking(nodeType, sourceType, heldSocketOptions(sourceSlot), heldSocketIsSubgraphInput(sourceSlot))
 
         when (compatibleInputs.size) {
             0 -> addUnconnected(nodeType)
@@ -3099,10 +3110,8 @@ class WorkflowEditorViewModel : ViewModel() {
         val sourceSlot = _uiState.value.longPressSourceSlot ?: return
         val inputType = sourceSlot.slotType ?: return
 
-        // Find compatible outputs on the selected node
-        val compatibleOutputs = nodeType.outputs.filter { output ->
-            ConnectionValidator.isTypeCompatible(output.type, inputType)
-        }
+        // Outputs that can feed the held input (a list: what it takes)
+        val compatibleOutputs = ConnectionValidator.outputsFeeding(nodeType, inputType, heldSocketList(sourceSlot))
 
         when (compatibleOutputs.size) {
             0 -> addUnconnected(nodeType)
@@ -3155,7 +3164,7 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // First pass: add all literal (editable) inputs
         nodeType.inputs.forEach { inputDef ->
-            val isConnType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
+            val isConnType = ConnectionValidator.isConnectionType(inputDef.type)
             if (!isConnType && !inputDef.forceInput) {
                 inputs[inputDef.name] = InputValue.Literal(inputDef.getEffectiveDefault())
             }
@@ -3163,7 +3172,7 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // Second pass: add connection-type inputs (all unconnected)
         nodeType.inputs.forEach { inputDef ->
-            val isConnType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
+            val isConnType = ConnectionValidator.isConnectionType(inputDef.type)
             if (isConnType || inputDef.forceInput) {
                 inputs[inputDef.name] = InputValue.UnconnectedSlot(inputDef.type)
             }
@@ -3299,16 +3308,16 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // First pass: add all literal (editable) inputs
         nodeType.inputs.forEach { inputDef ->
-            val isConnType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
-            if (!isConnType && !inputDef.forceInput) {
+            val isConnType = ConnectionValidator.isConnectionType(inputDef.type)
+            if (!isConnType && !inputDef.forceInput && inputDef.name != targetInput.name) {
                 inputs[inputDef.name] = InputValue.Literal(inputDef.getEffectiveDefault())
             }
         }
 
-        // Second pass: add connection-type inputs
+        // Second pass: add connection-type inputs, and the value (a list) taking the link
         nodeType.inputs.forEach { inputDef ->
-            val isConnType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
-            if (isConnType || inputDef.forceInput) {
+            val isConnType = ConnectionValidator.isConnectionType(inputDef.type)
+            if (isConnType || inputDef.forceInput || inputDef.name == targetInput.name) {
                 // Check if this is the target input we're connecting to
                 if (inputDef.name == targetInput.name) {
                     // Set up as connected to the source slot
@@ -3409,13 +3418,6 @@ class WorkflowEditorViewModel : ViewModel() {
     }
 
     /**
-     * Check if an input type is a connection type (not a literal).
-     */
-    private fun isConnectionType(type: String): Boolean {
-        return type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
-    }
-
-    /**
      * Disconnect an input (Edit structure). A value in ComfyUI (INT, FLOAT, STRING, BOOLEAN, a list) becomes a value
      * row again, with the value it had before it was linked in this session, otherwise the node's default; a
      * connection-only input (MODEL, IMAGE…) stays as a free socket.
@@ -3433,11 +3435,21 @@ class WorkflowEditorViewModel : ViewModel() {
         val isValue = inputDef != null && !inputDef.forceInput && (type?.uppercase() in VALUE_INPUT_TYPES || inputDef.options != null)
         val restored = if (isValue) {
             val kept = keptValues.remove(nodeId to inputName)
-            InputValue.Literal(kept ?: inputDef?.default ?: defaultForType(type))
+            InputValue.Literal(kept ?: inputDef.default ?: inputDef.takeIf { it.options != null }?.getEffectiveDefault() ?: defaultForType(type))
         } else {
             InputValue.UnconnectedSlot(type ?: "*")
         }
-        graph.nodes[nodeIndex] = targetNode.copy(inputs = sortInputsForLayout(targetNode.inputs + (inputName to restored)))
+        val inputs = if (isValue) {
+            // The value row goes back to its place among the values, by the node's definition (linking moved it to
+            // the linked inputs, so it would otherwise come back last)
+            val order = nodeTypeRegistry.getNodeDefinition(targetNode.classType)?.inputs?.map { it.name }.orEmpty()
+            val rank = order.indexOf(inputName)
+            val others = targetNode.inputs.filterKeys { it != inputName }.entries.toList()
+            val at = others.indexOfFirst { (name, value) -> value is InputValue.Literal && order.indexOf(name) > rank }
+                .takeIf { rank >= 0 && it >= 0 } ?: others.size
+            (others.take(at).map { it.key to it.value } + (inputName to restored) + others.drop(at).map { it.key to it.value }).toMap()
+        } else targetNode.inputs + (inputName to restored)
+        graph.nodes[nodeIndex] = targetNode.copy(inputs = sortInputsForLayout(inputs))
 
         _uiState.value = _uiState.value.copy(hasUnsavedChanges = true)
         // A value row back: the node's rows change, sizes and positions follow
@@ -3703,7 +3715,7 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // First pass: add all literal (editable) inputs
         nodeType.inputs.forEach { inputDef ->
-            val isConnectionType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
+            val isConnectionType = ConnectionValidator.isConnectionType(inputDef.type)
 
             if (!isConnectionType && !inputDef.forceInput) {
                 inputs[inputDef.name] = InputValue.Literal(inputDef.getEffectiveDefault())
@@ -3712,7 +3724,7 @@ class WorkflowEditorViewModel : ViewModel() {
 
         // Second pass: add all connection-type inputs (slots)
         nodeType.inputs.forEach { inputDef ->
-            val isConnectionType = inputDef.type !in listOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM")
+            val isConnectionType = ConnectionValidator.isConnectionType(inputDef.type)
 
             if (isConnectionType || inputDef.forceInput) {
                 inputs[inputDef.name] = InputValue.UnconnectedSlot(inputDef.type)
@@ -4492,9 +4504,21 @@ class WorkflowEditorViewModel : ViewModel() {
         if (frame.parentGraph.nodes.find { it.id == frame.instanceId }?.inputs?.containsKey(shownKey) == true) {
             changeEnteredInstance { instance -> instance.copy(inputs = instance.inputs - shownKey) }
         }
+        // A value a built-in field filled ({{placeholder}}) goes with the field to the new input: kept as the value it
+        // feeds, it becomes the instance's value of that input, which the field fills from then on. A custom field's
+        // value leaves its field with the link (it stays at this node), so the input gets the field's default instead
+        // of a placeholder no field fills any more. Any other value is kept by the link itself.
+        val literal = (node.inputs[inputSlot.slotName] as? InputValue.Literal)?.value
+        val custom = customFieldOf(node.id, inputSlot.slotName)?.takeIf { it.placeholder == literal }
+        val filled = when {
+            custom != null -> CustomFields.typedValue(custom.type, custom.default) ?: custom.default
+            TemplateKeyRegistry.isAppManagedValue(literal) -> literal
+            else -> null
+        }
         portsChanged(definitions)
         val index = ports.length() - 1
         link(SlotPosition(SubgraphLevels.INPUTS_ID, name, isOutput = true, outputIndex = index, center = Offset.Zero, slotType = type), inputSlot)
+        filled?.let { keptValues[inputSlot.nodeId to inputSlot.slotName] = it }
     }
 
     /** A new output of the shown subgraph, fed by [outputSlot] inside (the add socket on the Outputs strip). */
@@ -4608,6 +4632,9 @@ class WorkflowEditorViewModel : ViewModel() {
         }
     }
 }
+
+// A switch's output of matched type (COMFY_MATCHTYPE_V3)
+private const val MATCH_TYPE_PREFIX = "COMFY_MATCHTYPE"
 
 /** Input types that are values (widgets) in ComfyUI, apart from lists. */
 private val VALUE_INPUT_TYPES = setOf("INT", "FLOAT", "STRING", "BOOLEAN")

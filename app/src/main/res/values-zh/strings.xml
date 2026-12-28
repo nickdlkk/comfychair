@@ -603,9 +603,6 @@
     <string name="content_description_show_mask">显示蒙版</string>
     <string name="content_description_hide_mask">隐藏蒙版</string>
     <string name="label_mask">蒙版</string>
-    <string name="label_reference_count">参考 %1$d/%2$d</string>
-    <string name="button_replace">替换</string>
-    <string name="button_remove">移除</string>
     <string name="content_description_add_reference">添加参考图 %1$d</string>
     <string name="content_description_result_actions_numbered">结果 %1$d 的操作</string>
     <plurals name="label_duration_seconds">
@@ -615,8 +612,11 @@
         <item quantity="other">完成，共 %d 个结果</item>
     </plurals>
     <string name="content_description_preview">预览</string>
-    <string name="content_description_reference_image_1">参考图像 1</string>
-    <string name="content_description_reference_image_2">参考图像 2</string>
+    <string name="content_description_reference_image_n">参考图像 %1$d</string>
+    <string name="content_description_move_reference_left">参考图像左移</string>
+    <string name="content_description_move_reference_right">参考图像右移</string>
+    <string name="content_description_replace_reference">替换参考图像</string>
+    <string name="content_description_remove_reference">移除参考图像</string>
     <string name="content_description_source_image">源图像</string>
     <string name="content_description_source_video">源视频</string>
     <string name="content_description_decrease">减少值</string>
@@ -658,6 +658,7 @@
     <string name="label_editor_state_map_fields">映射字段</string>
     <string name="label_editor_zoom_in_to_connect">放大后才能连接</string>
     <string name="label_editor_connecting">正在连接 %1$s</string>
+    <string name="label_editor_any_type">任意类型</string>
     <string name="hint_editor_tap_input">点按高亮的输入</string>
     <string name="hint_editor_tap_output">点按高亮的输出</string>
     <string name="label_editor_linking">正在连接 %1$s</string>
@@ -781,6 +782,11 @@
     <string name="label_about_license_name">GNU General Public License v3.0 (GPL-3.0)</string>
     <string name="msg_license_english_only">仅英文原文具有法律效力。</string>
     <string name="title_about_source">源代码</string>
+    <string name="label_licenses">开源许可证</string>
+    <string name="desc_licenses">ComfyChair 使用的开源组件</string>
+    <string name="button_close">关闭</string>
+    <string name="error_no_browser">没有可打开此链接的应用。</string>
+    <string name="msg_about_privacy">ComfyChair 只与您添加的 ComfyUI 服务器通信；如果服务器有登录页面，也会访问该页面。其他任何内容都不会离开手机。无需账户，没有统计分析，没有其他服务。</string>
 
     <!-- Debug Logging strings -->
     <string name="desc_debug_logging">捕获操作日志以进行故障排除</string>
@@ -798,7 +804,7 @@
     <!-- Missing translations -->
     <string name="button_discard">放弃</string>
     <string name="button_create_workflow">新建</string>
-    <string name="content_description_add_workflow">添加工作流</string>
+    <string name="button_add_workflow">添加工作流</string>
     <string name="title_save_workflow">保存新工作流</string>
     <string name="error_invalid_integer">必须是整数</string>
     <string name="error_invalid_option">无效选项</string>
@@ -921,6 +927,24 @@
     <string name="prompts_none_title">没有与“%1$s”匹配的提示词</string>
     <string name="prompts_none_body">请检查拼写，或搜索全部提示词。</string>
     <string name="prompts_search_all">搜索全部提示词</string>
+    <!-- Templates of the prompt library (GH #64) -->
+    <string name="label_templates_count">模板：%1$d</string>
+    <string name="msg_templates_merged">模板已并入提示词</string>
+    <string name="hint_prompt_template">在提示词应出现的位置写入 {prompt}，即可保存为模板。</string>
+    <string name="button_selection_to_placeholder">选中内容转为 {prompt}</string>
+    <string name="error_prompt_placeholder_once">{prompt} 只能使用一次。</string>
+    <string name="button_add_template">添加模板</string>
+    <string name="label_all_templates">全部模板</string>
+    <string name="button_new_template">新建模板</string>
+    <string name="hint_new_template">在你的文字应出现的位置写入 {prompt}</string>
+    <string name="button_merge_into_text">并入文本</string>
+    <string name="button_edit_template">编辑模板</string>
+    <string name="button_remove_template">移除</string>
+    <string name="msg_template_merged">已将“%1$s”并入文本</string>
+    <string name="button_new_prompt">新建提示词</string>
+    <string name="title_new_prompt">新建提示词</string>
+    <string name="button_insert_placeholder">插入 {prompt}</string>
+    <string name="hint_your_words">你的文字</string>
     <string name="msg_prompt_library_empty">暂无保存的提示词</string>
     <string name="msg_delete_prompt">它将从提示词库中移除。</string>
     <string name="msg_prompt_library_no_match">没有匹配的提示词</string>
@@ -1184,7 +1208,6 @@
     <string name="button_link_delete_field">连接并删除字段</string>
     <string name="section_custom_fields">自定义</string>
     <string name="menu_add_field">添加字段</string>
-    <string name="desc_add_field">选择要分配的值</string>
     <string name="label_pick_add_to">添加到 &lt;b>%1$s&lt;/b></string>
     <string name="title_pick_value">选择一个值</string>
     <string name="hint_pick_value">可选的值已突出显示</string>

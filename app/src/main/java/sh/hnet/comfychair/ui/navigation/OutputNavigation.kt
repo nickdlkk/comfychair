@@ -1,7 +1,12 @@
 package sh.hnet.comfychair.ui.navigation
 
+import androidx.compose.animation.core.animate
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.navigation.NavController
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import sh.hnet.comfychair.R
 import sh.hnet.comfychair.navigation.MainRoute
 import sh.hnet.comfychair.navigation.SettingsRoute
@@ -69,6 +74,35 @@ fun isSettingsRoute(route: String?): Boolean =
  */
 fun NavController.navigateToScreen(route: MainRoute) {
     navigate(route.route) { launchSingleTop = true }
+}
+
+/**
+ * Show [route] as when it was first opened, as tapping its selected tab does: it leaves the history with the pages
+ * opened from it (the Settings pages) and comes back fresh, at its top.
+ */
+fun NavController.reopenScreen(route: MainRoute) {
+    // Settings' pages leave first: they may lie on another screen without the list under them (What's new opened
+    // from the update notice)
+    while (route == MainRoute.Settings && currentDestination?.route.let { isSettingsRoute(it) && it != MainRoute.Settings.route }) {
+        if (!popBackStack()) break
+    }
+    navigate(route.route) {
+        popUpTo(route.route) { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
+/**
+ * Tabs tapped again while their own screen (not one of its pages) is shown: the screen scrolls back to its top, with
+ * its top app bar expanded, as when first opened. Provided by the main navigation host.
+ */
+val LocalTabReselects = staticCompositionLocalOf<Flow<MainRoute>> { emptyFlow() }
+
+/** A collapsing top app bar opened out again, as a page shows it at its top (a scroll by code doesn't reach it). */
+@OptIn(ExperimentalMaterial3Api::class)
+suspend fun TopAppBarScrollBehavior.expandAnimated() {
+    animate(state.heightOffset, 0f) { value, _ -> state.heightOffset = value }
+    state.contentOffset = 0f
 }
 
 /** Shows another generation screen; provided by the main navigation host for the source switch. */

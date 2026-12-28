@@ -4,10 +4,10 @@ import android.util.JsonReader
 import android.util.JsonToken
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import java.io.Reader
 import org.json.JSONArray
 import org.json.JSONObject
 import sh.hnet.comfychair.util.DebugLogger
-import java.io.Reader
 
 /**
  * Full definition of a node input from /object_info
@@ -32,7 +32,7 @@ data class InputDefinition(
      * frontend shows right after the combo as "combo.input" while that option is chosen
      */
     val dynamicOptions: Map<String, List<InputDefinition>>? = null,
-    /** A widget without a socket (an image comparer, a colour, a bounding box editor…): drawn by the frontend only */
+    /** A widget without a socket (an image comparer, a color, a bounding box editor…): drawn by the frontend only */
     val socketless: Boolean = false,
     /** Followed by the frontend's "control after generate" widget (fixed, increment, decrement, randomize) */
     val controlAfterGenerate: Boolean = false,
@@ -41,8 +41,23 @@ data class InputDefinition(
     /** Which upload button: the flag's name without "_upload" ("image", "video", "audio", "file"…) */
     val uploadKind: String? = null,
     /** The widget the frontend draws for an input of several types ("FLOAT,INT" drawn as FLOAT) */
-    val widgetType: String? = null
+    val widgetType: String? = null,
+    /**
+     * A list declared the newer way, as COMBO with its options in the config, rather than by its options as its type:
+     * ComfyUI's server takes a link into it from any list, while a list declared by its options takes only the very
+     * same options ([sh.hnet.comfychair.util.ConnectionValidator.acceptsListLink])
+     */
+    val comboDeclared: Boolean = false,
+    /**
+     * A list's options as the server gives them, when some aren't text (CreateVideo's bit_depth: "auto", 8, 10):
+     * [options] holds them as text to show, these are what a chosen option sends ([optionValue])
+     */
+    val optionValues: List<Any>? = null
 )
+
+/** The value to send for option [text] of a list: the option as the server gave it (a number stays a number). */
+fun InputDefinition.optionValue(text: String): Any =
+    optionValues?.getOrNull(options?.indexOf(text) ?: -1) ?: text
 
 /**
  * Whether ComfyUI's frontend shows this input as a widget, whose value is saved in a node's widgets_values: the value
@@ -55,6 +70,9 @@ val InputDefinition.isWidget: Boolean
 private val WIDGET_TYPES = setOf("INT", "FLOAT", "STRING", "BOOLEAN", "ENUM", "COMBO", DYNAMIC_COMBO_TYPE)
 
 const val DYNAMIC_COMBO_TYPE = "COMFY_DYNAMICCOMBO_V3"
+
+/** ComfyUI's list type, as its frontend names a list on an output or a link */
+const val LIST_OUTPUT_TYPE = "COMBO"
 
 /**
  * Get the effective default value for this input definition.
@@ -81,7 +99,12 @@ fun InputDefinition.getEffectiveDefault(): Any {
 @Immutable
 data class OutputSlot(
     val type: String,  // e.g., "CONDITIONING" - used for slot colors
-    val name: String   // e.g., "positive" - displayed in UI
+    val name: String,  // e.g., "positive" - displayed in UI
+    /**
+     * An output whose type in /object_info is a list of options (a node passing a sampler's or scheduler's choice on):
+     * its type is then COMBO, as ComfyUI's frontend shows it, and these are the options it carries
+     */
+    val options: List<String>? = null
 )
 
 /**
@@ -155,7 +178,7 @@ class NodeTypeRegistry {
      * The registry is replaced only if the entire stream parses successfully; otherwise the
      * exception propagates and the previous contents are kept.
      */
-    fun parseObjectInfo(objectInfoReader: Reader) {
+    fun parseObjectInfo(objectInfoReader: Reader, isCurrent: () -> Boolean = { true }) {
         val newNodeTypes = mutableMapOf<String, NodeTypeInfo>()
         val newNodeDefinitions = mutableMapOf<String, NodeTypeDefinition>()
         // Model dropdowns repeat the same file list in every loader node (e.g. a LoRA list appears
@@ -172,12 +195,27 @@ class NodeTypeRegistry {
             parseNode(classType, nodeInfo, newNodeTypes, newNodeDefinitions, optionListPool)
         }
         reader.endObject()
+        // Parsed for a server no longer used (it takes seconds): the current one's nodes stay
+        if (!isCurrent()) return
 
         nodeTypes = newNodeTypes
         nodeDefinitions = newNodeDefinitions
         version++
 
         DebugLogger.i(TAG, "NodeTypeRegistry populated: ${newNodeDefinitions.size} node types parsed")
+    }
+
+    /** [parseObjectInfo] for /object_info already read as a whole (tests, research). */
+    internal fun parseObjectInfo(objectInfo: JSONObject) {
+        val newNodeTypes = mutableMapOf<String, NodeTypeInfo>()
+        val newNodeDefinitions = mutableMapOf<String, NodeTypeDefinition>()
+        val optionListPool = HashMap<List<String>, List<String>>()
+        for (classType in objectInfo.keys()) {
+            parseNode(classType, objectInfo.optJSONObject(classType) ?: continue, newNodeTypes, newNodeDefinitions, optionListPool)
+        }
+        nodeTypes = newNodeTypes
+        nodeDefinitions = newNodeDefinitions
+        version++
     }
 
     /**
@@ -243,10 +281,15 @@ class NodeTypeRegistry {
         val outputSlots = mutableListOf<OutputSlot>()
         if (outputArray != null) {
             for (i in 0 until outputArray.length()) {
-                val type = outputArray.optString(i, "UNKNOWN")
+                // A list of options as the type: a list (COMBO) carrying these options
+                val options = (outputArray.opt(i) as? JSONArray)?.let { array ->
+                    val list = optionValuesOf(array).map { it.toString() }
+                    optionListPool.getOrPut(list) { list }
+                }
+                val type = if (options != null) LIST_OUTPUT_TYPE else outputArray.optString(i, "UNKNOWN")
                 val name = outputNameArray?.optString(i)?.takeIf { it.isNotEmpty() } ?: type
                 outputTypes.add(type)
-                outputSlots.add(OutputSlot(type = type, name = name))
+                outputSlots.add(OutputSlot(type = type, name = name, options = options))
             }
         }
 
@@ -341,13 +384,8 @@ class NodeTypeRegistry {
                     if (firstElement == "COMBO" && optionsObj != null) {
                         val optionsArray = optionsObj.optJSONArray("options")
                         if (optionsArray != null) {
-                            val options = mutableListOf<String>()
-                            for (i in 0 until optionsArray.length()) {
-                                val opt = optionsArray.opt(i)
-                                if (opt is String) {
-                                    options.add(opt)
-                                }
-                            }
+                            val raw = optionValuesOf(optionsArray)
+                            val options = raw.map { it.toString() }
                             val default = optionsObj.opt("default")
                             val forceInput = optionsObj.optBoolean("forceInput", false)
                             val tooltip = (optionsObj.opt("tooltip") as? String)?.takeIf { it.isNotEmpty() }
@@ -363,6 +401,8 @@ class NodeTypeRegistry {
                                     forceInput = forceInput,
                                     tooltip = tooltip,
                                     multiselect = multiselect,
+                                    comboDeclared = true,
+                                    optionValues = raw.takeIf { values -> values.any { it !is String } },
                                     socketless = optionsObj.optBoolean("socketless", false),
                                     controlAfterGenerate = optionsObj.hasControlAfterGenerate(),
                                     upload = optionsObj.hasUploadFlag(),
@@ -379,13 +419,8 @@ class NodeTypeRegistry {
                 }
                 is JSONArray -> {
                     // Enum/dropdown (old format): [["option1", "option2"], {...}]
-                    val options = mutableListOf<String>()
-                    for (i in 0 until firstElement.length()) {
-                        val opt = firstElement.opt(i)
-                        if (opt is String) {
-                            options.add(opt)
-                        }
-                    }
+                    val raw = optionValuesOf(firstElement)
+                    val options = raw.map { it.toString() }
                     val default = optionsObj?.opt("default")
                     val forceInput = optionsObj?.optBoolean("forceInput", false) ?: false
                     val tooltip = (optionsObj?.opt("tooltip") as? String)?.takeIf { it.isNotEmpty() }
@@ -397,6 +432,7 @@ class NodeTypeRegistry {
                             isRequired = isRequired,
                             default = default,
                             options = options,
+                            optionValues = raw.takeIf { values -> values.any { it !is String } },
                             forceInput = forceInput,
                             tooltip = tooltip,
                             socketless = optionsObj?.optBoolean("socketless", false) ?: false,
@@ -461,15 +497,20 @@ class NodeTypeRegistry {
             controlAfterGenerate = options?.hasControlAfterGenerate() ?: false,
             upload = options?.hasUploadFlag() ?: false,
             uploadKind = options?.uploadKind(),
-            widgetType = options?.optString("widgetType", "")?.takeIf { it.isNotEmpty() }
+            widgetType = options?.optString("widgetType", "")?.takeIf { it.isNotEmpty() },
+            // A list declared as COMBO whose options come from elsewhere (a remote route)
+            comboDeclared = type == LIST_OUTPUT_TYPE
         )
     }
 
+    /** A list's options as given: text, numbers or true/false (nulls and nested values left out). */
+    private fun optionValuesOf(array: JSONArray): List<Any> =
+        (0 until array.length()).mapNotNull { i -> array.opt(i)?.takeIf { it is String || it is Number || it is Boolean } }
+
     /** The "control after generate" flag: true, or the control's starting value ("fixed", as primitive nodes give it). */
-    private fun JSONObject.hasControlAfterGenerate(): Boolean = when (val flag = opt("control_after_generate")) {
-        is Boolean -> flag
-        is String -> flag.isNotEmpty()
-        else -> false
+    private fun JSONObject.hasControlAfterGenerate(): Boolean {
+        val flag = opt("control_after_generate")
+        return flag == true || (flag is String && flag.isNotEmpty())
     }
 
     private fun JSONObject.uploadKind(): String? =
@@ -487,6 +528,10 @@ class NodeTypeRegistry {
         val info = nodeTypes[classType] ?: return null
         return info.outputTypes.getOrNull(outputIndex)
     }
+
+    /** The options an output carries when it is a list ([OutputSlot.options]), else null. */
+    fun getOutputOptions(classType: String, outputIndex: Int): List<String>? =
+        (localDefinitions[classType] ?: nodeDefinitions[classType])?.outputs?.getOrNull(outputIndex)?.options
 
     /**
      * Get the input type for a specific input on a node.
