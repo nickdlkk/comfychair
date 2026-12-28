@@ -29,9 +29,9 @@ class ImageUploadReuseWiringTest {
     @Test
     fun imageToImageUploadsAllGoThroughContentReuse() {
         val text = iti()
-        // All four uploads (editing source, both references, inpainting mask) go through the
+        // All uploads (editing source, the reference loop, inpainting mask) go through the
         // content-addressed reuse wrapper; server-source picks short-circuit before uploading
-        assertEquals(4, Regex("uploadImageWithReuse\\(").findAll(text).count() - 1) // -1: the wrapper's own definition call
+        assertEquals(3, Regex("uploadImageWithReuse\\(").findAll(text).count() - 1) // -1: the wrapper's own definition call
         assertTrue(text.contains("client.uploadImageReusing(bytes, extension)"))
         assertTrue(text.contains("state.sourceServer.nameWhile(sourceImage)"))
         // The random-name upload path is fully replaced on this screen

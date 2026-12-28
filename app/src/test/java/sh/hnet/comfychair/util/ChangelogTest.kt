@@ -78,7 +78,7 @@ class ChangelogTest {
         val file = File("../metadata/en-US/changelogs/${BuildConfig.VERSION_CODE}.txt")
         assertTrue("missing ${file.path}", file.isFile)
         val changelog = Changelog.parse(file.readText())
-        assertEquals(BuildConfig.VERSION_NAME.removePrefix("v"), changelog.version)
+        assertEquals(BuildConfig.VERSION_NAME.removePrefix("v").substringBefore("-"), changelog.version) // fork -betaN suffix
         assertTrue("F-Droid allows at most 500 characters", file.readText().length <= 500)
         assertTrue(changelog.itemCount > 0)
     }

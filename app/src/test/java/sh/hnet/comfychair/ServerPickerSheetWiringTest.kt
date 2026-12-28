@@ -26,7 +26,7 @@ class ServerPickerSheetWiringTest {
         assertTrue(tools.contains("val fromMaterials: (@Composable () -> Unit)? = onPickFromMaterials?.let"))
         for (screen in listOf("ui/screens/ImageToImageScreen.kt", "ui/screens/ImageToVideoScreen.kt")) {
             val text = File("src/main/java/sh/hnet/comfychair/$screen").readText()
-            assertTrue(screen, text.contains("sourcePicker::open") || text.contains("pickSource(0)"))
+            assertTrue(screen, text.contains("sourcePicker::open") || text.contains("pickSource(PICK_SOURCE)"))
         }
     }
 
