@@ -19,6 +19,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -73,6 +74,20 @@ class ComfyUIClient(
         private const val STALL_TIMEOUT_MS = 30_000L          // 30 seconds without progress = stalled
         private const val STALL_CHECK_INTERVAL_MS = 5_000L    // Check every 5 seconds
         private const val OBJECT_INFO_READ_TIMEOUT_MINUTES = 3L
+
+        /**
+         * Build a /view URL with encoded query parameters. Filenames and subfolders come
+         * from the server and may contain characters such as % (e.g. a SaveImage prefix
+         * like "QW21-%date:yyyyMMddhhmmss%" that was not expanded), spaces, & or #;
+         * interpolating them raw lets %xx sequences be decoded as escapes, so the server
+         * looks up a mangled name and answers 404.
+         */
+        internal fun viewUrl(baseUrl: String, filename: String, subfolder: String, type: String): HttpUrl =
+            "$baseUrl/view".toHttpUrl().newBuilder()
+                .addQueryParameter("filename", filename)
+                .addQueryParameter("subfolder", subfolder)
+                .addQueryParameter("type", type)
+                .build()
     }
 
     // Auth interceptor for adding auth headers and detecting session expiry
@@ -1453,7 +1468,7 @@ class ComfyUIClient(
             return
         }
 
-        val url = "$baseUrl/view?filename=$filename&subfolder=$subfolder&type=$type"
+        val url = viewUrl(baseUrl, filename, subfolder, type)
 
         val request = Request.Builder()
             .url(url)
@@ -1509,7 +1524,7 @@ class ComfyUIClient(
             return
         }
 
-        val url = "$baseUrl/view?filename=$filename&subfolder=$subfolder&type=$type"
+        val url = viewUrl(baseUrl, filename, subfolder, type)
 
         val request = Request.Builder()
             .url(url)
@@ -1565,7 +1580,7 @@ class ComfyUIClient(
             return
         }
 
-        val url = "$baseUrl/view?filename=$filename&subfolder=$subfolder&type=$type"
+        val url = viewUrl(baseUrl, filename, subfolder, type)
 
         val request = Request.Builder()
             .url(url)
