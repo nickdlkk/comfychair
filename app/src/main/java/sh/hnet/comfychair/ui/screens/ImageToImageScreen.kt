@@ -73,6 +73,8 @@ import sh.hnet.comfychair.ui.components.generation.GenerationOptionsSheet
 import sh.hnet.comfychair.ui.components.generation.GenerationPreviewArea
 import sh.hnet.comfychair.ui.components.generation.GenerationScreenEffects
 import sh.hnet.comfychair.ui.components.generation.GenerationTopBar
+import sh.hnet.comfychair.ui.components.generation.ImageDropBox
+import sh.hnet.comfychair.ui.components.generation.rememberImageDropHandler
 import sh.hnet.comfychair.ui.components.generation.MaskLabel
 import sh.hnet.comfychair.ui.components.generation.MaskTools
 import sh.hnet.comfychair.ui.components.generation.PromptDock
@@ -196,6 +198,28 @@ fun ImageToImageScreen(
             }
         }
     )
+    // Dragged images (split screen / small window): the whole screen and each slot are targets.
+    // First image replaces the slot dropped on (or fills the source when empty), the rest append
+    // as references while the workflow has room.
+    val dropHandler = rememberImageDropHandler()
+    val referenceRoom = if (showReferences)
+        (uiState.capabilities.referenceSlots.size - references.size).coerceAtLeast(0) else 0
+    fun addDroppedReferences(uris: List<android.net.Uri>) {
+        uris.forEach { uri ->
+            addedTo = references.size
+            imageToImageViewModel.onAddReference(context, uri)
+        }
+    }
+    fun dropOnSource(uris: List<android.net.Uri>) {
+        uris.firstOrNull()?.let { uri ->
+            imageToImageViewModel.onSourceImageChange(context, uri)
+            imageToImageViewModel.onViewModeChange(ImageToImageViewMode.SOURCE)
+        }
+        addDroppedReferences(uris.drop(1))
+    }
+    fun dropOnPage(uris: List<android.net.Uri>) {
+        if (sourceImage == null) dropOnSource(uris) else addDroppedReferences(uris)
+    }
     val referenceActions = ReferenceActions(
         onAdd = { pickSource(PICK_NEW_REFERENCE) },
         onReplace = { index -> pickSource(index + 1) },
@@ -279,6 +303,12 @@ fun ImageToImageScreen(
         }
     )
 
+    ImageDropBox(
+        handler = dropHandler,
+        capacity = (if (sourceImage == null) 1 else 0) + referenceRoom,
+        modifier = Modifier.fillMaxSize(),
+        onImages = ::dropOnPage
+    ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Top App Bar with image options
         GenerationTopBar(
@@ -357,6 +387,16 @@ fun ImageToImageScreen(
                                 originKey = SOURCE_PAGE_ORIGIN,
                                 onPickSource = { pickSource(PICK_SOURCE) },
                                 onOpen = { bitmap -> mediaViewer.openImage(bitmap, originKey = SOURCE_PAGE_ORIGIN) },
+                                dropHandler = dropHandler,
+                                dropCapacity = 1 + referenceRoom,
+                                onDropOnSource = ::dropOnSource,
+                                onDropOnReference = { index, uris ->
+                                    uris.firstOrNull()?.let { uri ->
+                                        imageToImageViewModel.onReplaceReference(index, context, uri)
+                                    }
+                                    addDroppedReferences(uris.drop(1))
+                                },
+                                onDropOnAdd = ::addDroppedReferences,
                                 sourceTools = {
                                     if (sourceImage != null) {
                                         SourceToolbar(
@@ -537,6 +577,8 @@ fun ImageToImageScreen(
             isUploading = uiState.isUploading,
             submit = submitJob
         )
+    }
+
     }
 
     GenerationOptionsSheet(

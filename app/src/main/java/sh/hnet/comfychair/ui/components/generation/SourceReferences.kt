@@ -1,6 +1,7 @@
 package sh.hnet.comfychair.ui.components.generation
 
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -83,6 +84,12 @@ fun SourceWithReferences(
     originKey: String,
     onPickSource: () -> Unit,
     onOpen: (Bitmap) -> Unit,
+    // Dragged images: on the source page/thumbnail, on reference n's page/thumbnail, on the add tile
+    dropHandler: ImageDropHandler? = null,
+    dropCapacity: Int = 0,
+    onDropOnSource: (List<Uri>) -> Unit = {},
+    onDropOnReference: (Int, List<Uri>) -> Unit = { _, _ -> },
+    onDropOnAdd: (List<Uri>) -> Unit = {},
     sourceTools: @Composable BoxScope.() -> Unit,
     source: @Composable BoxScope.() -> Unit
 ) {
@@ -105,6 +112,7 @@ fun SourceWithReferences(
                     modifier = Modifier.fillMaxSize().mediaOrigin(originKey, corner = 28.dp)
                 ) { page ->
                     val shown = if (page == 0) sourceImage else references.getOrNull(page - 1)
+                    val pageBox: @Composable () -> Unit = {
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -122,6 +130,17 @@ fun SourceWithReferences(
                             )
                         }
                     }
+                    }
+                    if (dropHandler != null) {
+                        ImageDropBox(
+                            handler = dropHandler,
+                            capacity = dropCapacity,
+                            modifier = Modifier.fillMaxSize(),
+                            onImages = { uris ->
+                                if (page == 0) onDropOnSource(uris) else onDropOnReference(page - 1, uris)
+                            }
+                        ) { pageBox() }
+                    } else pageBox()
                 }
                 if (showTools && references.isNotEmpty()) {
                     CounterPill(current, references.size + 1, Modifier.align(Alignment.TopCenter).padding(12.dp))
@@ -147,6 +166,7 @@ fun SourceWithReferences(
             AnimatedStrip(visible = showStrip) {
                 ThumbnailStrip(current = current, enabled = true) {
                     item(key = "source") {
+                        DropSlot(dropHandler, dropCapacity, onDropOnSource) {
                         NumberedThumbnail(
                             image = sourceThumb,
                             number = 1,
@@ -155,9 +175,11 @@ fun SourceWithReferences(
                             staggerIndex = 0,
                             onClick = { if (sourceThumb == null) onPickSource() else scope.launch { pagerState.animateScrollToPage(0) } }
                         )
+                        }
                     }
                     // By place: the same image may be added twice
                     itemsIndexed(thumbs, key = { i, _ -> "reference $i" }) { i, image ->
+                        DropSlot(dropHandler, dropCapacity, { uris -> onDropOnReference(i, uris) }) {
                         NumberedThumbnail(
                             image = image,
                             number = i + 2,
@@ -166,9 +188,11 @@ fun SourceWithReferences(
                             staggerIndex = i + 1,
                             onClick = { scope.launch { pagerState.animateScrollToPage(i + 1) } }
                         )
+                        }
                     }
                     if (canAdd) {
                         item(key = "add") {
+                            DropSlot(dropHandler, (dropCapacity - 1).coerceAtLeast(0), onDropOnAdd) {
                             StripThumbnail(
                                 selected = null,
                                 enabled = true,
@@ -186,6 +210,7 @@ fun SourceWithReferences(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -271,4 +296,16 @@ private fun BoxScope.ReferenceToolbar(index: Int, count: Int, actions: Reference
             { actions.onRemove(shown()) }
         )
     }
+}
+
+/** A strip thumbnail as a drop slot (no hint text; the highlight is enough at this size). */
+@Composable
+private fun DropSlot(
+    handler: ImageDropHandler?,
+    capacity: Int,
+    onImages: (List<Uri>) -> Unit,
+    content: @Composable () -> Unit
+) {
+    if (handler == null) content()
+    else ImageDropBox(handler, capacity, showHint = false, onImages = onImages) { content() }
 }

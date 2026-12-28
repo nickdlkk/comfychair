@@ -724,6 +724,18 @@
     <string name="source_offline">offline</string>
     <string name="source_from_device">From device</string>
     <string name="source_empty_images">No images on the server yet</string>
+    <string name="drop_hint">Release to add as reference</string>
+    <string name="drop_hint_source">Release to use as source</string>
+    <string name="drop_not_image">That is not an image. Long-press the image to share it, or save it to your gallery and drag it from there.</string>
+    <string name="drop_busy">Still adding the previous images</string>
+    <plurals name="drop_unreadable">
+        <item quantity="one">%d image could not be read</item>
+        <item quantity="other">%d images could not be read</item>
+    </plurals>
+    <plurals name="drop_overflow">
+        <item quantity="one">No room for %d more image</item>
+        <item quantity="other">No room for %d more images</item>
+    </plurals>
     <string name="source_empty_videos">No videos on the server yet</string>
     <string name="source_offline_title">The server’s files aren’t available offline</string>
     <string name="source_offline_body">A file from the device can still be picked; it’s uploaded when generating.</string>

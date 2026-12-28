@@ -590,6 +590,16 @@
     <string name="source_offline">离线</string>
     <string name="source_from_device">从设备</string>
     <string name="source_empty_images">服务器上还没有图像</string>
+    <string name="drop_hint">松手放入参考图</string>
+    <string name="drop_hint_source">松手设为源图</string>
+    <string name="drop_not_image">拖入的不是图片，可长按图片分享，或存相册后再拖</string>
+    <string name="drop_busy">上一批图片还在添加中</string>
+    <plurals name="drop_unreadable">
+        <item quantity="other">%d 张图片读不到</item>
+    </plurals>
+    <plurals name="drop_overflow">
+        <item quantity="other">放不下另外 %d 张图片</item>
+    </plurals>
     <string name="source_empty_videos">服务器上还没有视频</string>
     <string name="source_offline_title">离线时无法使用服务器上的文件</string>
     <string name="source_offline_body">仍可从设备选择文件，生成时会上传。</string>

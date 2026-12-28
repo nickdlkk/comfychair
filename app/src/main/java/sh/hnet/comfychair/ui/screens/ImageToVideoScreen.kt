@@ -57,6 +57,8 @@ import sh.hnet.comfychair.ui.components.generation.GenerationOptionsSheet
 import sh.hnet.comfychair.ui.components.generation.GenerationPreviewArea
 import sh.hnet.comfychair.ui.components.generation.GenerationScreenEffects
 import sh.hnet.comfychair.ui.components.generation.GenerationTopBar
+import sh.hnet.comfychair.ui.components.generation.ImageDropBox
+import sh.hnet.comfychair.ui.components.generation.rememberImageDropHandler
 import sh.hnet.comfychair.ui.components.generation.PromptDock
 import sh.hnet.comfychair.ui.components.generation.PromptPresetDialogs
 import sh.hnet.comfychair.ui.components.generation.RecipeChips
@@ -173,6 +175,20 @@ fun ImageToVideoScreen(
         contentType = ContentType.VIDEO
     )
 
+    // Dragged image (split screen / small window) becomes the source; whole screen is the target
+    val dropHandler = rememberImageDropHandler()
+    ImageDropBox(
+        handler = dropHandler,
+        capacity = 1,
+        modifier = Modifier.fillMaxSize(),
+        hint = stringResource(R.string.drop_hint_source),
+        onImages = { uris ->
+            uris.firstOrNull()?.let { uri ->
+                imageToVideoViewModel.onSourceImageChange(context, uri)
+                imageToVideoViewModel.onViewModeChange(ImageToVideoViewMode.SOURCE)
+            }
+        }
+    ) {
     Column(modifier = Modifier.fillMaxSize()) {
         GenerationTopBar(
             screen = MainRoute.ImageToVideo,
@@ -359,6 +375,8 @@ fun ImageToVideoScreen(
             isUploading = uiState.isUploading,
             submit = submitJob
         )
+    }
+
     }
 
     GenerationOptionsSheet(

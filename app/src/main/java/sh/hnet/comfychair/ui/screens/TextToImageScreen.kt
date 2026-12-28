@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,8 @@ import sh.hnet.comfychair.model.ScreenType
 import sh.hnet.comfychair.navigation.MainRoute
 import sh.hnet.comfychair.queue.JobRegistry
 import sh.hnet.comfychair.ui.components.LocalMediaViewer
+import sh.hnet.comfychair.ui.components.SourceMedia
+import sh.hnet.comfychair.ui.components.SourceTarget
 import sh.hnet.comfychair.ui.components.ResultHeroImage
 import sh.hnet.comfychair.ui.components.ResultsPreview
 import sh.hnet.comfychair.ui.components.UseAsSource
@@ -40,6 +43,8 @@ import sh.hnet.comfychair.ui.components.generation.GenerationOptionsSheet
 import sh.hnet.comfychair.ui.components.generation.GenerationPreviewArea
 import sh.hnet.comfychair.ui.components.generation.GenerationScreenEffects
 import sh.hnet.comfychair.ui.components.generation.GenerationTopBar
+import sh.hnet.comfychair.ui.components.generation.ImageDropBox
+import sh.hnet.comfychair.ui.components.generation.rememberImageDropHandler
 import sh.hnet.comfychair.ui.components.generation.PromptDock
 import sh.hnet.comfychair.ui.components.generation.PromptPresetDialogs
 import sh.hnet.comfychair.ui.components.generation.RecipeChips
@@ -95,6 +100,28 @@ fun TextToImageScreen(
         prepareWorkflow = { textToImageViewModel.prepareWorkflowJson() }
     )
 
+    // This screen has no image slots; a dragged image is sent to Image to Image as its source
+    val context = LocalContext.current
+    val dropHandler = rememberImageDropHandler()
+    ImageDropBox(
+        handler = dropHandler,
+        capacity = 1,
+        modifier = Modifier.fillMaxSize(),
+        hint = stringResource(R.string.drop_hint_source),
+        onImages = { uris ->
+            uris.firstOrNull()?.let { uri ->
+                onUseAsSource(SourceTarget.IMAGE_TO_IMAGE) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            android.graphics.ImageDecoder.decodeBitmap(
+                                android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+                            ) { decoder, _, _ -> decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE }
+                        }.getOrNull()?.let { SourceMedia.Image(it) }
+                    }
+                }
+            }
+        }
+    ) {
     Column(modifier = Modifier.fillMaxSize()) {
         GenerationTopBar(
             screen = MainRoute.TextToImage,
@@ -207,6 +234,8 @@ fun TextToImageScreen(
             onOpenOptions = { showOptionsSheet = true },
             submit = submitJob
         )
+    }
+
     }
 
     GenerationOptionsSheet(
