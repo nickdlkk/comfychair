@@ -116,7 +116,7 @@ class ImageDropHandler(private val context: Context) {
         val (used, overflow) = DraggedImages.allocate(uris.size, replaceSlot = false, appendCapacity = capacity)
         if (used == 0) {
             permission?.release()
-            toast(R.string.drop_overflow, overflow)
+            toastPlural(R.plurals.drop_overflow, overflow)
             return
         }
         val taken = uris.take(used)
@@ -135,10 +135,10 @@ class ImageDropHandler(private val context: Context) {
                 busy = false
             }
             if (copied.isEmpty()) {
-                toast(R.string.drop_unreadable, failed.coerceAtLeast(1))
+                toastPlural(R.plurals.drop_unreadable, failed.coerceAtLeast(1))
             } else {
-                if (failed > 0) toast(R.string.drop_unreadable, failed)
-                if (overflow > 0) toast(R.string.drop_overflow, overflow)
+                if (failed > 0) toastPlural(R.plurals.drop_unreadable, failed)
+                if (overflow > 0) toastPlural(R.plurals.drop_overflow, overflow)
                 onImages(copied)
             }
         }
@@ -187,9 +187,12 @@ class ImageDropHandler(private val context: Context) {
         Uri.fromFile(file)
     }.getOrNull()
 
-    private fun toast(resId: Int, count: Int? = null) {
-        val text = if (count == null) context.getString(resId)
-            else context.resources.getQuantityString(resId, count, count)
+    private fun toast(resId: Int) {
+        Toast.makeText(context, context.getString(resId), Toast.LENGTH_LONG).show()
+    }
+
+    private fun toastPlural(resId: Int, count: Int) {
+        val text = context.resources.getQuantityString(resId, count, count)
         Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     }
 }
