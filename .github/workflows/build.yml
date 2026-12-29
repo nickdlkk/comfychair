@@ -30,7 +30,7 @@ jobs:
 
       - name: Stamp beta versionName (CI only, not committed)
         run: |
-          sed -i 's/versionName = "v0.10.1"/versionName = "v0.10.1-beta3"/' app/build.gradle.kts
+          sed -i 's/versionName = "v0.10.1"/versionName = "v0.10.1-beta4"/' app/build.gradle.kts
           grep -E 'versionName|versionCode' app/build.gradle.kts
 
       - name: Test and build debug APK
@@ -52,7 +52,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: comfychair-v0.10.1-beta3-featmerge-debug
+          name: comfychair-v0.10.1-beta4-featmerge-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
