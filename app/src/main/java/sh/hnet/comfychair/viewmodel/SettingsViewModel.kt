@@ -338,8 +338,8 @@ class SettingsViewModel : ViewModel() {
     }
 
     /**
-     * Refresh server data (node types and model lists) from the ComfyUI server.
-     * This fetches the latest /object_info and updates the centralized cache.
+     * Refresh the model lists from the ComfyUI server (lightweight: only the loader nodes,
+     * not the full /object_info) and update the centralized cache.
      */
     fun refreshServerData() {
         _serverSettingsState.value = _serverSettingsState.value.copy(isRefreshingModels = true)

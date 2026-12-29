@@ -6,10 +6,14 @@ import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -21,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -127,6 +132,12 @@ object ConnectionManager {
     // Bumped by each /object_info fetch and by every change of server, so an older fetch's answer is dropped
     @Volatile
     private var objectInfoFetch = 0
+    // Bumped by each lightweight model refresh, so a superseded refresh never writes back
+    @Volatile
+    private var modelRefreshFetch = 0
+    // Bumped when a lightweight refresh lands, so a full fetch started before it keeps its lists
+    @Volatile
+    private var modelListsVersion = 0
     private var _clientId: String? = null
     private var _applicationContext: Context? = null
 
@@ -990,6 +1001,7 @@ object ConnectionManager {
         // seconds), mustn't replace the current nodes and models: checked again before each of them is replaced
         val fetch = ++objectInfoFetch
         val isCurrent = { objectInfoFetch == fetch }
+        val listsVersionAtStart = modelListsVersion
 
         client.fetchFullObjectInfo { objectInfo ->
             if (!isCurrent()) {
@@ -1006,9 +1018,14 @@ object ConnectionManager {
             synchronized(ConnectionManager) {
                 if (!isCurrent()) return@fetchFullObjectInfo
                 if (loaded) {
-                    // Extract model lists for generation screens (field-name-based discovery)
+                    // Extract model lists for generation screens (field-name-based discovery), unless a
+                    // lightweight refresh landed meanwhile with newer lists than this fetch started from
                     val models = extractModelLists()
-                    _modelCache.value = models.copy(isLoaded = true, isLoading = false)
+                    _modelCache.value = if (modelListsVersion != listsVersionAtStart) {
+                        _modelCache.value.copy(isLoaded = true, isLoading = false, lastError = null)
+                    } else {
+                        models.copy(isLoaded = true, isLoading = false)
+                    }
                     DebugLogger.i(TAG, "Server data loaded: ${models.checkpoints.size} checkpoints, " +
                             "${models.unets.size} unets, ${models.vaes.size} vaes, " +
                             "${models.clips.size} clips, ${models.loras.size} loras")
@@ -1024,16 +1041,58 @@ object ConnectionManager {
     }
 
     /**
-     * Refresh server data (node types and model lists).
-     * Can be called by the user to update model lists without reconnecting.
+     * Refresh the model lists without reconnecting, the lightweight way: only the loader nodes the
+     * lists come from (a few KB each), not the full /object_info, which can be tens of MB
+     * uncompressed and gets cut off on a weak link. The node registry keeps the definitions from
+     * the full fetch on connect. Failed attempts retry; the old lists stay until one succeeds.
      */
     fun refreshServerData() {
-        if (_client == null) {
+        val client = _client ?: run {
             DebugLogger.w(TAG, "refreshServerData: Not connected")
             return
         }
-        DebugLogger.i(TAG, "Refreshing server data")
-        fetchServerData()
+        DebugLogger.i(TAG, "Refreshing model lists (lightweight)")
+        val serverId = currentServerId
+        val fetch = ++modelRefreshFetch
+        fun isCurrent() = modelRefreshFetch == fetch && _client === client && currentServerId == serverId
+        _modelCache.value = _modelCache.value.copy(isLoading = true, lastError = null)
+        scope.launch {
+            val refreshed = try {
+                ModelListRefresh.withRetries { attempt ->
+                    if (!isCurrent()) throw CancellationException("Model refresh superseded")
+                    val nodes = withContext(Dispatchers.IO) {
+                        coroutineScope {
+                            ModelListRefresh.nodeClasses
+                                .map { nodeClass -> async { nodeClass to client.fetchNodeObjectInfo(nodeClass) } }
+                                .awaitAll().toMap()
+                        }
+                    }
+                    ModelListRefresh.build(nodes, _modelCache.value).also { built ->
+                        if (built == null) DebugLogger.w(TAG, "Model refresh attempt ${attempt + 1} failed")
+                    }
+                }
+            } catch (e: CancellationException) {
+                DebugLogger.d(TAG, "Model refresh dropped: ${e.message}")
+                return@launch
+            }
+            synchronized(ConnectionManager) {
+                if (!isCurrent()) return@synchronized
+                if (refreshed != null) {
+                    modelListsVersion++
+                    _modelCache.value = refreshed
+                    DebugLogger.i(TAG, "Model lists refreshed: ${refreshed.checkpoints.size} checkpoints, " +
+                            "${refreshed.unets.size} unets, ${refreshed.vaes.size} vaes, " +
+                            "${refreshed.clips.size} clips, ${refreshed.loras.size} loras")
+                } else {
+                    // Keep the old lists; only the loading state and the error change
+                    _modelCache.value = _modelCache.value.copy(
+                        isLoading = false,
+                        lastError = "Failed to refresh models"
+                    )
+                    DebugLogger.w(TAG, "Failed to refresh model lists")
+                }
+            }
+        }
     }
 
     /**

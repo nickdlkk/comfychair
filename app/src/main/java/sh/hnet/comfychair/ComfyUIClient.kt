@@ -840,6 +840,49 @@ class ComfyUIClient(
     }
 
     /**
+     * Fetch one node type's definition from /object_info/<NodeClass> (a few KB, unlike the full
+     * /object_info). Used by the lightweight model-list refresh.
+     *
+     * @return the parsed answer (an empty object when the server does not have the node), or null
+     *   when the fetch failed
+     */
+    suspend fun fetchNodeObjectInfo(classType: String): JSONObject? {
+        val baseUrl = getBaseUrl() ?: return null
+        val url = baseUrl.toHttpUrl().newBuilder()
+            .addPathSegment("object_info")
+            .addPathSegment(classType)
+            .build()
+        val request = Request.Builder().url(url).get().build()
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    DebugLogger.w(TAG, "Failed to fetch object_info/$classType: ${Obfuscator.error(e)}")
+                    if (continuation.isActive) continuation.resume(null)
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: Response) {
+                    val result = response.use {
+                        if (!response.isSuccessful) {
+                            DebugLogger.w(TAG, "object_info/$classType request failed: ${response.code}")
+                            null
+                        } else {
+                            try {
+                                JSONObject(response.body.string())
+                            } catch (e: Exception) {
+                                DebugLogger.w(TAG, "Failed to parse object_info/$classType: ${Obfuscator.error(e)}")
+                                null
+                            }
+                        }
+                    }
+                    if (continuation.isActive) continuation.resume(result)
+                }
+            })
+        }
+    }
+
+    /**
      * Fetch available checkpoints from the ComfyUI server
      * Retrieves the list of checkpoint models that can be used for generation
      *
