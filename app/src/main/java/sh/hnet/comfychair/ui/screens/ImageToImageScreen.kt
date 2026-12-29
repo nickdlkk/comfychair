@@ -57,7 +57,6 @@ import sh.hnet.comfychair.materials.MaterialLibrary
 import sh.hnet.comfychair.ui.components.MaterialLibraryPickerBottomSheet
 import sh.hnet.comfychair.ui.components.ServerImagePickerSheet
 import sh.hnet.comfychair.ui.components.SourceMedia
-import sh.hnet.comfychair.ui.components.shared.TooltipIconButton
 import sh.hnet.comfychair.ui.components.SourceTarget
 import sh.hnet.comfychair.ui.components.UseAsSource
 import sh.hnet.comfychair.viewmodel.MaterialLibraryViewModel
@@ -82,6 +81,7 @@ import sh.hnet.comfychair.ui.components.generation.PromptPresetDialogs
 import sh.hnet.comfychair.ui.components.generation.RecipeChips
 import sh.hnet.comfychair.ui.components.generation.ReferenceActions
 import sh.hnet.comfychair.ui.components.generation.ResultActionsMenu
+import sh.hnet.comfychair.ui.components.generation.ResultExtraAction
 import sh.hnet.comfychair.ui.components.generation.ResultMedia
 import sh.hnet.comfychair.ui.components.generation.ScreenJobStatus
 import sh.hnet.comfychair.ui.components.generation.SourceResultSwitcher
@@ -515,14 +515,6 @@ fun ImageToImageScreen(
                             }
                             // While generating, the area shows live previews instead of a result
                             if (!isThisScreenExecuting) {
-                                if (uiState.mode == ImageToImageMode.EDITING && uiState.comparisonOriginal != null) {
-                                    TooltipIconButton(
-                                        if (comparisonEnabled) Icons.Rounded.Compare else Icons.Rounded.CompareArrows,
-                                        stringResource(if (comparisonEnabled) R.string.comparison_close else R.string.comparison_open),
-                                        onClick = { comparisonEnabled = !comparisonEnabled },
-                                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
-                                    )
-                                }
                                 ResultActionsMenu(
                                     media = ResultMedia.image(
                                         previewImage, uiState.previewImageFilename, uiState.previewImageSubfolder, uiState.previewImageType
@@ -530,7 +522,16 @@ fun ImageToImageScreen(
                                     sendActions = imageSendActions(
                                         onUseAsSource, { previewImage },
                                         onUseAsReference = useAsReference?.let { use -> { use(previewImage) } }
-                                    )
+                                    ),
+                                    // The comparison toggle lives in this menu instead of floating over the image
+                                    extraActions = if (uiState.mode == ImageToImageMode.EDITING && uiState.comparisonOriginal != null) {
+                                        listOf(
+                                            ResultExtraAction(
+                                                if (comparisonEnabled) R.string.comparison_close else R.string.comparison_open,
+                                                if (comparisonEnabled) Icons.Rounded.Compare else Icons.Rounded.CompareArrows
+                                            ) { comparisonEnabled = !comparisonEnabled }
+                                        )
+                                    } else emptyList()
                                 )
                             }
                         } else {

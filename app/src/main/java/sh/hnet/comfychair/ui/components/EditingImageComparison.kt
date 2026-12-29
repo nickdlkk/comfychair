@@ -58,9 +58,9 @@ fun EditingImageComparison(original: Bitmap, result: Bitmap, modifier: Modifier 
             clipRect(right = x) { fitted(before) }
             clipRect(left = x) { fitted(after) }
             drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
-            drawCircle(Color.Black.copy(alpha = 0.65f), 16.dp.toPx(), Offset(x, size.height / 2))
-            drawLine(Color.White, Offset(x - 7.dp.toPx(), size.height / 2),
-                Offset(x + 7.dp.toPx(), size.height / 2), 3.dp.toPx())
+            drawCircle(Color.Black.copy(alpha = 0.4f), 10.dp.toPx(), Offset(x, size.height / 2))
+            drawLine(Color.White.copy(alpha = 0.85f), Offset(x - 5.dp.toPx(), size.height / 2),
+                Offset(x + 5.dp.toPx(), size.height / 2), 2.dp.toPx())
         }
         // Accessible adjustment alternative to the direct on-image divider drag.
         Slider(value = fraction, onValueChange = { fraction = it.coerceIn(0f, 1f) },

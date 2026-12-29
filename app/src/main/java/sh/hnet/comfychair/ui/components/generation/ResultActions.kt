@@ -124,6 +124,9 @@ class ResultMedia(
 /** An action that sends the result to another screen (the menu's primary group). */
 class ResultSendAction(val labelRes: Int, @param:DrawableRes val icon: Int, val onClick: () -> Unit)
 
+/** A screen-specific extra action for the result menu (e.g. the original/result comparison toggle). */
+class ResultExtraAction(val labelRes: Int, val icon: ImageVector, val onClick: () -> Unit)
+
 /**
  * Send actions for an image result: edit it in Image to Image, animate it in Image to Video and, where the screen
  * offers it, use it as a reference image. Each switches screens in one tap and leaves the target's prompt as it is.
@@ -164,6 +167,7 @@ fun resultSendActions(onUseAsSource: UseAsSource, output: GenerationOutput, load
  * covers the preview only; tapping it or Back closes the menu.
  *
  * @param resultNumber Position of the result among several, for the content description
+ * @param extraActions Screen-specific actions shown with the send actions; empty on screens without any
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -171,7 +175,8 @@ fun BoxScope.ResultActionsMenu(
     media: ResultMedia,
     sendActions: List<ResultSendAction>,
     modifier: Modifier = Modifier,
-    resultNumber: Int? = null
+    resultNumber: Int? = null,
+    extraActions: List<ResultExtraAction> = emptyList()
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -246,10 +251,19 @@ fun BoxScope.ResultActionsMenu(
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             )
         }
+        extraActions.forEach { action ->
+            FloatingActionButtonMenuItem(
+                onClick = { act { action.onClick() } },
+                icon = { Icon(action.icon, contentDescription = null) },
+                text = { MenuItemText(stringResource(action.labelRes)) },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
         // Secondary group, separated from the send actions by a small gap
         val secondaryContainer = MaterialTheme.colorScheme.secondaryContainer
         val secondaryContent = MaterialTheme.colorScheme.onSecondaryContainer
-        val gap = if (sendActions.isNotEmpty()) Modifier.padding(top = 6.dp) else Modifier
+        val gap = if (sendActions.isNotEmpty() || extraActions.isNotEmpty()) Modifier.padding(top = 6.dp) else Modifier
         media.loadDetails?.let { load ->
             FloatingActionButtonMenuItem(
                 onClick = {
