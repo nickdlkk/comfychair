@@ -34,10 +34,23 @@ class ServerImagePickerTest {
     }
 
     @Test fun descriptorsRejectTraversalAndWrongTypes() {
-        listOf("/a.png", "../a.png", "a/../b.png", "a//b.png", "a\\b.png", "a.txt").forEach {
+        listOf("/a.png", "../a.png", "a/../b.png", "a//b.png", "a\\b.png", "a.txt", "C:/a.png", "C:a.png").forEach {
             assertNull(ServerImageDiscovery.descriptor(it, "input"))
         }
         assertNull(ServerImageDiscovery.descriptor("a.png", "temp"))
+    }
+
+    @Test fun descriptorsAllowColonsInFilenames() {
+        // An unexpanded %date:...% SaveImage prefix is a legal Linux filename on the server.
+        assertEquals(ServerImage("QW21-%date:yyyyMMddhhmmss%_00048_.png", "", "output"),
+            ServerImageDiscovery.descriptor("QW21-%date:yyyyMMddhhmmss%_00048_.png", "output"))
+        assertEquals(ServerImage("a:b.png", "dir:x", "output"),
+            ServerImageDiscovery.descriptor("dir:x/a:b.png", "output"))
+        val asset = JSONObject("""{"id":"abc123","tags":["output"],"mime_type":"image/png",
+            "preview_url":"/api/view?type=output&filename=QW21-%25date%3AyyyyMMddhhmmss%25_00048_.png"}""")
+        val base = okhttp3.HttpUrl.Builder().scheme("http").host("127.0.0.1").port(8189).build()
+        assertEquals("QW21-%date:yyyyMMddhhmmss%_00048_.png",
+            ServerAssetDiscovery.image(asset, ServerImageSource.OUTPUT, base)?.filename)
     }
 
     @Test fun authenticatedApiUsesRealDiscoveryAndEncodedView() = runBlocking {

@@ -25,8 +25,13 @@ object ServerImageDiscovery {
     private val extensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "avif")
 
     fun descriptor(path: String, type: String): ServerImage? {
+        // Colons are legal in Linux filenames (e.g. an unexpanded %date:...% SaveImage prefix) and
+        // only ever reach the server as encoded query parameters, so allow them; a drive-letter
+        // first segment (C:...) is the one colon form that could read as an absolute path.
+        val first = path.substringBefore('/')
         if (type !in setOf("input", "output") || path.isBlank() || path.startsWith('/') ||
-            '\\' in path || ':' in path || path.any { it.code < 32 } ||
+            '\\' in path || path.any { it.code < 32 } ||
+            (first.length >= 2 && first[0].isLetter() && first[1] == ':') ||
             path.split('/').any { it.isEmpty() || it == "." || it == ".." } ||
             path.substringAfterLast('.', "").lowercase() !in extensions) return null
         return ServerImage(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), type)
