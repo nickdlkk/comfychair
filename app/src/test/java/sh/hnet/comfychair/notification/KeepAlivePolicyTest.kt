@@ -75,10 +75,11 @@ class KeepAlivePolicyTest {
     }
 
     @Test fun completionCheckAlarmCadenceCoversTwoHours() {
-        // First check at 60s (generations take about a minute), then 75s
-        assertEquals(60_000L, KeepAlivePolicy.completionCheckDelayMs(1))
-        assertEquals(75_000L, KeepAlivePolicy.completionCheckDelayMs(2))
-        assertEquals(75_000L, KeepAlivePolicy.completionCheckDelayMs(96))
+        // 45s flat: beta8's 60/75s still let vivo freeze the process
+        // mid-interval and land the exact alarm ~55s late
+        assertEquals(45_000L, KeepAlivePolicy.completionCheckDelayMs(1))
+        assertEquals(45_000L, KeepAlivePolicy.completionCheckDelayMs(2))
+        assertEquals(45_000L, KeepAlivePolicy.completionCheckDelayMs(160))
         // Whole chain spans about two hours, no more
         val total = (1..KeepAlivePolicy.MAX_COMPLETION_CHECK_ATTEMPTS)
             .sumOf { KeepAlivePolicy.completionCheckDelayMs(it) }
@@ -92,6 +93,36 @@ class KeepAlivePolicyTest {
         assertTrue(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 31, canScheduleExactAlarms = true))
         assertFalse(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 31, canScheduleExactAlarms = false))
         assertFalse(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 36, canScheduleExactAlarms = false))
+    }
+
+    @Test fun alarmLevelOrderStartsAtAlarmClockAndDegrades() {
+        // Alarm-clock first, exact next when allowed, inexact always last
+        assertEquals(
+            listOf(
+                KeepAlivePolicy.AlarmLevel.ALARM_CLOCK,
+                KeepAlivePolicy.AlarmLevel.EXACT,
+                KeepAlivePolicy.AlarmLevel.INEXACT
+            ),
+            KeepAlivePolicy.alarmLevelOrder(sdkInt = 36, canScheduleExactAlarms = true)
+        )
+        // Without the exact-alarm allowance the exact level is skipped,
+        // but alarm-clock is still tried first
+        assertEquals(
+            listOf(
+                KeepAlivePolicy.AlarmLevel.ALARM_CLOCK,
+                KeepAlivePolicy.AlarmLevel.INEXACT
+            ),
+            KeepAlivePolicy.alarmLevelOrder(sdkInt = 36, canScheduleExactAlarms = false)
+        )
+        // Before Android 12 exact needs no permission
+        assertEquals(
+            listOf(
+                KeepAlivePolicy.AlarmLevel.ALARM_CLOCK,
+                KeepAlivePolicy.AlarmLevel.EXACT,
+                KeepAlivePolicy.AlarmLevel.INEXACT
+            ),
+            KeepAlivePolicy.alarmLevelOrder(sdkInt = 30, canScheduleExactAlarms = false)
+        )
     }
 
     @Test fun foregroundServiceStopsOnlyWhenNothingElseActive() {

@@ -53,6 +53,7 @@ fun KeepAliveSettingsPage(onNavigateBack: () -> Unit) {
 
     SettingsPage(stringResource(R.string.title_settings_keepalive), onNavigateBack) {
         SettingsDescription(stringResource(R.string.desc_settings_keepalive))
+        SettingsDescription(stringResource(R.string.desc_keepalive_alarm_clock))
         SettingsDescription(
             stringResource(
                 if (status.isReady) R.string.label_keepalive_ready

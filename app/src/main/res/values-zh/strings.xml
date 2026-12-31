@@ -1314,6 +1314,7 @@
     <string name="label_keepalive_background_restricted">系统已限制后台运行</string>
     <string name="desc_keepalive_vivo_steps">vivo（OriginOS/Funtouch）四项都要开，不同版本入口略有差异：\n1. 自启动：设置 › 应用与权限 › 权限管理 › 自启动（或 i管家 › 应用管理 › 自启动），允许 ComfyChair；\n2. 后台高耗电：设置 › 电池 › 后台耗电管理，ComfyChair 选「允许后台高耗电」；\n3. 应用耗电管理：设置 › 应用与权限 › 应用管理 › ComfyChair › 耗电管理，允许后台运行/不受限制；\n4. 锁定后台任务：最近任务界面下拉/长按 ComfyChair 卡片点锁定，防一键清理。</string>
     <string name="desc_keepalive_vivo_note">vivo 的自启动/后台高耗电状态读不回来，不计入上面的就绪判定；开完后以长切后台实测为准。</string>
+    <string name="desc_keepalive_alarm_clock">生成期间状态栏可能出现闹钟图标：那是保活唤醒检查（Android 最强的唤醒等级），生成结束或取消后自动消失。</string>
     <string name="desc_keepalive_note">自启动是否允许读不回来，不计入上面的就绪状态。若都设置了切后台仍被冻结，再在最近任务里把本应用锁定。</string>
     <string name="msg_keepalive_setup_hint">后台保活未就绪：切后台可能断连。到「设置 › 后台保活」开启。</string>
 </resources>

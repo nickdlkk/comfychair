@@ -105,13 +105,15 @@ object KeepAlivePolicy {
      * Completion-check alarm cadence. Beta7 used 5 minutes and the
      * 2026-12-31 17:04 device log showed the process frozen ~2 minutes
      * after backgrounding, before the first alarm ever fired — no
-     * fallback at all. Generations here take about a minute, so the
-     * first check lands at 60s and repeats every 75s; 96 attempts
-     * span 60 + 95*75 = 7185s, the same ~2 hour window as before.
+     * fallback at all. Beta8 checked at 60s then every 75s, but the
+     * 17:54 vivo log (battery exempt, exact alarm granted, locks held)
+     * still showed the heartbeat frozen mid-interval and the exact
+     * alarm firing ~55s late. Beta9 tightens to 45s flat; 160 attempts
+     * span 160*45 = 7200s, the same ~2 hour window as before.
      */
-    const val FIRST_COMPLETION_CHECK_DELAY_MS = 60_000L
-    const val COMPLETION_CHECK_INTERVAL_MS = 75_000L
-    const val MAX_COMPLETION_CHECK_ATTEMPTS = 96
+    const val FIRST_COMPLETION_CHECK_DELAY_MS = 45_000L
+    const val COMPLETION_CHECK_INTERVAL_MS = 45_000L
+    const val MAX_COMPLETION_CHECK_ATTEMPTS = 160
 
     /** Delay before completion-check alarm [attempt] (1-based). */
     fun completionCheckDelayMs(attempt: Int): Long =
@@ -126,6 +128,26 @@ object KeepAlivePolicy {
      */
     fun shouldUseExactAlarm(sdkInt: Int, canScheduleExactAlarms: Boolean): Boolean =
         sdkInt < 31 || canScheduleExactAlarms
+
+    /** Wake-up strength of a completion-check alarm, strongest first. */
+    enum class AlarmLevel { ALARM_CLOCK, EXACT, INEXACT }
+
+    /**
+     * Degradation order for arming the completion-check alarm.
+     * setAlarmClock is the strongest wake-up Android offers (it is
+     * meant for user-visible alarm clocks, bypasses Doze, and shows
+     * a status-bar icon while armed); the 17:54 vivo log showed even
+     * a granted exact alarm landing ~55s late under the OEM freezer,
+     * so beta9 tries alarm-clock first. If the system refuses it,
+     * fall back to exact (when allowed) and finally inexact
+     * setAndAllowWhileIdle, which always arms.
+     */
+    fun alarmLevelOrder(sdkInt: Int, canScheduleExactAlarms: Boolean): List<AlarmLevel> =
+        buildList {
+            add(AlarmLevel.ALARM_CLOCK)
+            if (shouldUseExactAlarm(sdkInt, canScheduleExactAlarms)) add(AlarmLevel.EXACT)
+            add(AlarmLevel.INEXACT)
+        }
 
     /** Minimum interval between foreground-notification progress updates. */
     const val PROGRESS_NOTIFICATION_MIN_INTERVAL_MS = 5_000L

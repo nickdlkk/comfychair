@@ -175,6 +175,9 @@ class GenerationForegroundService : Service() {
          * Stop the foreground service.
          */
         fun stop(context: Context) {
+            // Keep-alive is over: disarm the wake-up alarm so its
+            // status-bar alarm icon disappears with the generation.
+            GenerationCheckAlarm.cancel(context)
             try {
                 context.stopService(Intent(context, GenerationForegroundService::class.java))
             } catch (e: Exception) {
@@ -367,7 +370,8 @@ class GenerationForegroundService : Service() {
                     "exactAlarm=${status.exactAlarmGranted}, " +
                     "standbyBucket=${status.standbyBucket}, " +
                     "backgroundRestricted=${status.backgroundRestricted}, " +
-                    "wakeLockHeld=${wakeLock?.isHeld}, wifiLockHeld=${wifiLock?.isHeld}"
+                    "wakeLockHeld=${wakeLock?.isHeld}, wifiLockHeld=${wifiLock?.isHeld}, " +
+                    "alarmLevel=${GenerationCheckAlarm.lastLevel}"
             )
         } catch (e: Exception) {
             DebugLogger.w(TAG, "Keep-alive state log failed: ${e.message}")
