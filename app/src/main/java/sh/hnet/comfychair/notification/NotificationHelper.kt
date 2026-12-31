@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import sh.hnet.comfychair.MainActivity
 import sh.hnet.comfychair.R
 import sh.hnet.comfychair.cache.MediaStateHolder
+import sh.hnet.comfychair.connection.ConnectionManager
 import sh.hnet.comfychair.util.DebugLogger
 import java.io.File
 import java.io.FileOutputStream
@@ -322,10 +323,24 @@ object NotificationHelper {
         // commit(), not apply(): the whole point of this record is to
         // survive the process being killed right after submit, and an
         // async apply() can lose that race.
+        // Remember which server owns the job: after a process kill the
+        // completion check must rebuild a client for that server on
+        // its own (see GenerationCheckWorker cold path). Keep the
+        // stored id when re-saving the same prompt while disconnected.
+        val serverId = ConnectionManager.currentServerId
+            ?: prefs.getString(NotificationConstants.PREF_PENDING_SERVER_ID, null)
+                ?.takeIf {
+                    prefs.getString(NotificationConstants.PREF_PENDING_GENERATION, null) == promptId
+                }
         prefs.edit().apply {
             putString(NotificationConstants.PREF_PENDING_GENERATION, promptId)
             putString(NotificationConstants.PREF_PENDING_OWNER, ownerId)
             putString(NotificationConstants.PREF_PENDING_CONTENT_TYPE, contentType)
+            if (serverId != null) {
+                putString(NotificationConstants.PREF_PENDING_SERVER_ID, serverId)
+            } else {
+                remove(NotificationConstants.PREF_PENDING_SERVER_ID)
+            }
             commit()
         }
         DebugLogger.d(TAG, "Saved pending generation: promptId=${Obfuscator.promptId(promptId)}, owner=$ownerId")
@@ -340,6 +355,7 @@ object NotificationHelper {
             remove(NotificationConstants.PREF_PENDING_GENERATION)
             remove(NotificationConstants.PREF_PENDING_OWNER)
             remove(NotificationConstants.PREF_PENDING_CONTENT_TYPE)
+            remove(NotificationConstants.PREF_PENDING_SERVER_ID)
             commit()
         }
     }
@@ -360,13 +376,16 @@ object NotificationHelper {
         val promptId = prefs.getString(NotificationConstants.PREF_PENDING_GENERATION, null) ?: return null
         val ownerId = prefs.getString(NotificationConstants.PREF_PENDING_OWNER, null) ?: return null
         val contentType = prefs.getString(NotificationConstants.PREF_PENDING_CONTENT_TYPE, "IMAGE") ?: "IMAGE"
-        return PendingGeneration(promptId, ownerId, contentType)
+        val serverId = prefs.getString(NotificationConstants.PREF_PENDING_SERVER_ID, null)
+        return PendingGeneration(promptId, ownerId, contentType, serverId)
     }
 
     data class PendingGeneration(
         val promptId: String,
         val ownerId: String,
-        val contentType: String
+        val contentType: String,
+        /** Server that owns the job; null on records saved before beta8. */
+        val serverId: String? = null
     )
 
     /**

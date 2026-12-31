@@ -23,4 +23,5 @@ object NotificationConstants {
     const val PREF_PENDING_GENERATION = "pending_generation_prompt_id"
     const val PREF_PENDING_OWNER = "pending_generation_owner"
     const val PREF_PENDING_CONTENT_TYPE = "pending_generation_content_type"
+    const val PREF_PENDING_SERVER_ID = "pending_generation_server_id"
 }

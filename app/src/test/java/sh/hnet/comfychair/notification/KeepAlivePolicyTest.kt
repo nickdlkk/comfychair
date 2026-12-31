@@ -70,8 +70,28 @@ class KeepAlivePolicyTest {
                 elapsedMs = KeepAlivePolicy.PENDING_RECONNECT_WINDOW_MS
             )
         )
-        assertEquals(Int.MAX_VALUE, KeepAlivePolicy.maxReconnectAttempts(hasPendingGeneration = true))
+        assertEquals(999, KeepAlivePolicy.maxReconnectAttempts(hasPendingGeneration = true))
         assertEquals(3, KeepAlivePolicy.maxReconnectAttempts(hasPendingGeneration = false))
+    }
+
+    @Test fun completionCheckAlarmCadenceCoversTwoHours() {
+        // First check at 60s (generations take about a minute), then 75s
+        assertEquals(60_000L, KeepAlivePolicy.completionCheckDelayMs(1))
+        assertEquals(75_000L, KeepAlivePolicy.completionCheckDelayMs(2))
+        assertEquals(75_000L, KeepAlivePolicy.completionCheckDelayMs(96))
+        // Whole chain spans about two hours, no more
+        val total = (1..KeepAlivePolicy.MAX_COMPLETION_CHECK_ATTEMPTS)
+            .sumOf { KeepAlivePolicy.completionCheckDelayMs(it) }
+        assertTrue(total in 7_000_000L..7_300_000L)
+    }
+
+    @Test fun exactAlarmOnlyWithPermissionFromAndroid12() {
+        // Before Android 12 exact alarms need no permission
+        assertTrue(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 30, canScheduleExactAlarms = false))
+        // Android 12+: only when granted, else degrade to inexact
+        assertTrue(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 31, canScheduleExactAlarms = true))
+        assertFalse(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 31, canScheduleExactAlarms = false))
+        assertFalse(KeepAlivePolicy.shouldUseExactAlarm(sdkInt = 36, canScheduleExactAlarms = false))
     }
 
     @Test fun foregroundServiceStopsOnlyWhenNothingElseActive() {

@@ -1,6 +1,7 @@
 package sh.hnet.comfychair.notification
 
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
@@ -100,14 +101,17 @@ object KeepAliveSetup {
         val batteryExempt: Boolean,
         /** UsageStatsManager standby bucket, or null when unreadable. */
         val standbyBucket: Int?,
-        val backgroundRestricted: Boolean
+        val backgroundRestricted: Boolean,
+        /** Exact-alarm allowance (always true before Android 12). */
+        val exactAlarmGranted: Boolean = true
     ) {
         /**
          * The detectable essentials. Vendor autostart allowance cannot
          * be read back, so it is guided but not part of readiness.
          */
         val isReady: Boolean
-            get() = notificationGranted && batteryExempt && !backgroundRestricted
+            get() = notificationGranted && batteryExempt && !backgroundRestricted &&
+                exactAlarmGranted
     }
 
     /** Human label key for a standby bucket value (see UsageStatsManager). */
@@ -157,11 +161,24 @@ object KeepAliveSetup {
             DebugLogger.w(TAG, "background restriction check failed: ${e.message}")
             false
         }
+        val exactAlarmGranted = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val alarmManager =
+                    context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.canScheduleExactAlarms() ?: false
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            DebugLogger.w(TAG, "exact alarm check failed: ${e.message}")
+            false
+        }
         return Status(
             notificationGranted = NotificationPermission.isGranted(context),
             batteryExempt = batteryExempt,
             standbyBucket = standbyBucket,
-            backgroundRestricted = backgroundRestricted
+            backgroundRestricted = backgroundRestricted,
+            exactAlarmGranted = exactAlarmGranted
         )
     }
 
@@ -208,6 +225,22 @@ object KeepAliveSetup {
         if (tryStart(context, direct)) return true
         if (tryStart(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) {
             return true
+        }
+        return openAppDetails(context)
+    }
+
+    /**
+     * Exact-alarm allowance page (Android 12+). Without it the
+     * completion-check alarm degrades to inexact and may land minutes
+     * late under Doze/vendor freezing.
+     */
+    fun openExactAlarmSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(
+                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                Uri.parse("package:${context.packageName}")
+            )
+            if (tryStart(context, intent)) return true
         }
         return openAppDetails(context)
     }

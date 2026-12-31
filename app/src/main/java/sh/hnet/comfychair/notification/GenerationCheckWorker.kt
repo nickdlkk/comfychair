@@ -13,6 +13,8 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.suspendCancellableCoroutine
 import sh.hnet.comfychair.ComfyUIClient
 import sh.hnet.comfychair.connection.ConnectionManager
+import sh.hnet.comfychair.storage.CredentialStorage
+import sh.hnet.comfychair.storage.ServerStorage
 import sh.hnet.comfychair.util.DebugLogger
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -102,12 +104,17 @@ class GenerationCheckWorker(
 
         DebugLogger.i(TAG, "Checking pending generation: promptId=${Obfuscator.promptId(pendingGeneration.promptId)}, ownerId=${pendingGeneration.ownerId}")
 
-        // After a process kill there is no client until the user reconnects;
-        // retrying with backoff keeps the pending job checked once a client
-        // exists again instead of dropping the fallback on the floor.
-        val client = ConnectionManager.clientOrNull
+        // Cold wake-up (alarm pulled a killed/frozen process back):
+        // there is no live client and nobody is going to reconnect for
+        // us, so rebuild a minimal one from the persisted server
+        // record instead of retrying until the user reopens the app.
+        // The beta7 log showed exactly that stall: repeated
+        // "ComfyUIClient not available yet, will retry".
+        val liveClient = ConnectionManager.clientOrNull
+        val coldClient = if (liveClient == null) buildColdClient(pendingGeneration) else null
+        val client = liveClient ?: coldClient
         if (client == null) {
-            DebugLogger.w(TAG, "ComfyUIClient not available yet, will retry")
+            DebugLogger.w(TAG, "No client and no saved server to rebuild from, will retry")
             return Result.retry()
         }
 
@@ -116,11 +123,16 @@ class GenerationCheckWorker(
             DebugLogger.d(TAG, "Already notified for this promptId, clearing pending")
             NotificationHelper.clearPendingGeneration(applicationContext)
             GenerationForegroundService.stopIfIdle(applicationContext, otherActiveJobs(pendingGeneration.promptId))
+            coldClient?.shutdown()
             return Result.success()
         }
 
         // Poll the server to check if the generation is complete
         return try {
+            if (!ensureProtocol(client)) {
+                DebugLogger.w(TAG, "Server unreachable for completion check, will retry")
+                return Result.retry()
+            }
             val isComplete = checkGenerationComplete(client, pendingGeneration.promptId)
             if (isComplete) {
                 DebugLogger.i(TAG, "Pending generation is complete, showing notification")
@@ -144,6 +156,41 @@ class GenerationCheckWorker(
         } catch (e: Exception) {
             DebugLogger.e(TAG, "Error checking generation: ${e.message}")
             Result.retry()
+        } finally {
+            coldClient?.shutdown()
+        }
+    }
+
+    /**
+     * Rebuild a throwaway client for the pending job's server from
+     * persisted state (server record + stored credentials). Falls
+     * back to the selected server for pending records saved before
+     * beta8 carried a serverId.
+     */
+    private fun buildColdClient(
+        pending: NotificationHelper.PendingGeneration
+    ): ComfyUIClient? = try {
+        val storage = ServerStorage(applicationContext)
+        val server = pending.serverId?.let { storage.getServer(it) }
+            ?: storage.getSelectedServer()
+        server?.let {
+            val credentials = CredentialStorage(applicationContext)
+                .getCredentials(it.id, it.authType)
+            DebugLogger.i(TAG, "Cold completion check: rebuilt client for saved server")
+            ComfyUIClient(applicationContext, it.hostname, it.port, credentials)
+        }
+    } catch (e: Exception) {
+        DebugLogger.w(TAG, "Cold client rebuild failed: ${e.message}")
+        null
+    }
+
+    /** A fresh client has no detected protocol yet; probe once. */
+    private suspend fun ensureProtocol(client: ComfyUIClient): Boolean {
+        if (client.getBaseUrl() != null) return true
+        return suspendCancellableCoroutine { continuation ->
+            client.testConnection { success, _, _, _ ->
+                if (continuation.isActive) continuation.resume(success)
+            }
         }
     }
 

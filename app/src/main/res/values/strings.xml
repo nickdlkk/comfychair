@@ -1373,6 +1373,9 @@
     <string name="label_keepalive_battery">Battery optimization exemption</string>
     <string name="label_keepalive_exempt">Exempt — the system will not freeze the app for battery saving</string>
     <string name="label_keepalive_not_exempt">Not exempt — the system may freeze the app in the background</string>
+    <string name="label_keepalive_exact_alarm">Exact alarms</string>
+    <string name="label_keepalive_exact_alarm_granted">Granted — completion checks wake the app on time</string>
+    <string name="label_keepalive_exact_alarm_not_granted">Not granted — completion checks may land minutes late</string>
     <string name="label_keepalive_autostart">Autostart / background running</string>
     <string name="desc_keepalive_autostart_xiaomi">MIUI/HyperOS: allow autostart, and set battery saver to unrestricted for this app</string>
     <string name="desc_keepalive_autostart_huawei">EMUI/HarmonyOS: allow autostart, secondary launch and background running for this app</string>

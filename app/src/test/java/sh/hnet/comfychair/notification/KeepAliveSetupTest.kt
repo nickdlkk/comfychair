@@ -62,6 +62,14 @@ class KeepAliveSetupTest {
                 standbyBucket = 45, backgroundRestricted = true
             ).isReady
         )
+        // Exact alarms are part of readiness from beta8
+        assertFalse(
+            KeepAliveSetup.Status(
+                notificationGranted = true, batteryExempt = true,
+                standbyBucket = 10, backgroundRestricted = false,
+                exactAlarmGranted = false
+            ).isReady
+        )
     }
 
     @Test fun standbyBucketLabels() {

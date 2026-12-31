@@ -99,6 +99,19 @@ fun KeepAliveSettingsPage(onNavigateBack: () -> Unit) {
             row { shapes ->
                 SettingsNavigationRow(
                     shapes,
+                    ImageVector.vectorResource(R.drawable.ic_check_circle),
+                    stringResource(R.string.label_keepalive_exact_alarm),
+                    supporting = stringResource(
+                        if (status.exactAlarmGranted) R.string.label_keepalive_exact_alarm_granted
+                        else R.string.label_keepalive_exact_alarm_not_granted
+                    ),
+                    badge = if (status.exactAlarmGranted) null
+                    else stringResource(R.string.label_keepalive_action_needed)
+                ) { KeepAliveSetup.openExactAlarmSettings(context) }
+            }
+            row { shapes ->
+                SettingsNavigationRow(
+                    shapes,
                     ImageVector.vectorResource(R.drawable.ic_wifi),
                     stringResource(R.string.label_keepalive_autostart),
                     supporting = stringResource(

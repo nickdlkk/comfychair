@@ -1294,6 +1294,9 @@
     <string name="label_keepalive_battery">电池优化豁免</string>
     <string name="label_keepalive_exempt">已豁免，系统不会为省电冻结本应用</string>
     <string name="label_keepalive_not_exempt">未豁免，系统可能在后台冻结本应用</string>
+    <string name="label_keepalive_exact_alarm">精确闹钟</string>
+    <string name="label_keepalive_exact_alarm_granted">已授予，完成检查能准时唤醒应用</string>
+    <string name="label_keepalive_exact_alarm_not_granted">未授予，完成检查可能晚几分钟</string>
     <string name="label_keepalive_autostart">自启动 / 后台运行</string>
     <string name="desc_keepalive_autostart_xiaomi">小米/红米：允许自启动，省电策略选「无限制」</string>
     <string name="desc_keepalive_autostart_huawei">华为/荣耀：允许自启动、关联启动和后台活动</string>

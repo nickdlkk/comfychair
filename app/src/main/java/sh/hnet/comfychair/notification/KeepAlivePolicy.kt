@@ -27,9 +27,18 @@ object KeepAlivePolicy {
      */
     const val PENDING_RECONNECT_WINDOW_MS = 30 * 60 * 1000L
 
-    /** Attempt budget shown in reconnect state; unbounded while pending. */
+    /**
+     * Attempt budget shown in reconnect state while pending. The real
+     * cap is the time window above; this is a bounded display/state
+     * value (Int.MAX_VALUE leaked into logs as attempt 1/2147483647).
+     * At 30s capped backoff the 30-minute window allows ~65 attempts,
+     * so 999 never binds before the window does.
+     */
+    const val MAX_RECONNECT_ATTEMPTS_PENDING = 999
+
     fun maxReconnectAttempts(hasPendingGeneration: Boolean): Int =
-        if (hasPendingGeneration) Int.MAX_VALUE else MAX_RECONNECT_ATTEMPTS_NO_PENDING
+        if (hasPendingGeneration) MAX_RECONNECT_ATTEMPTS_PENDING
+        else MAX_RECONNECT_ATTEMPTS_NO_PENDING
 
     /**
      * Backoff before reconnect attempt [attempt] (1-based). While a
@@ -91,6 +100,32 @@ object KeepAlivePolicy {
         alreadyGenerating: Boolean,
         alreadyNotified: Boolean
     ): Boolean = hasPendingGeneration && !alreadyGenerating && !alreadyNotified
+
+    /**
+     * Completion-check alarm cadence. Beta7 used 5 minutes and the
+     * 2026-12-31 17:04 device log showed the process frozen ~2 minutes
+     * after backgrounding, before the first alarm ever fired — no
+     * fallback at all. Generations here take about a minute, so the
+     * first check lands at 60s and repeats every 75s; 96 attempts
+     * span 60 + 95*75 = 7185s, the same ~2 hour window as before.
+     */
+    const val FIRST_COMPLETION_CHECK_DELAY_MS = 60_000L
+    const val COMPLETION_CHECK_INTERVAL_MS = 75_000L
+    const val MAX_COMPLETION_CHECK_ATTEMPTS = 96
+
+    /** Delay before completion-check alarm [attempt] (1-based). */
+    fun completionCheckDelayMs(attempt: Int): Long =
+        if (attempt <= 1) FIRST_COMPLETION_CHECK_DELAY_MS
+        else COMPLETION_CHECK_INTERVAL_MS
+
+    /**
+     * Whether the completion-check alarm may be exact. Before
+     * Android 12 exact alarms need no permission; from 12 on they
+     * need the user-granted SCHEDULE_EXACT_ALARM allowance, and
+     * without it we degrade to inexact setAndAllowWhileIdle.
+     */
+    fun shouldUseExactAlarm(sdkInt: Int, canScheduleExactAlarms: Boolean): Boolean =
+        sdkInt < 31 || canScheduleExactAlarms
 
     /** Minimum interval between foreground-notification progress updates. */
     const val PROGRESS_NOTIFICATION_MIN_INTERVAL_MS = 5_000L

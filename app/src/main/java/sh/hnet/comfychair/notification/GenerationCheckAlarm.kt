@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import sh.hnet.comfychair.util.DebugLogger
 
@@ -15,9 +16,13 @@ import sh.hnet.comfychair.util.DebugLogger
  * vendor background manager for ~48 minutes despite the foreground
  * service and wake/Wi-Fi locks — the periodic WorkManager check never
  * ran and no completion notification was sent until the app was
- * reopened. A setAndAllowWhileIdle alarm is one of the few things
- * that can still wake a frozen process (it needs no exact-alarm
- * permission; inexact is fine here). Honest boundary: a force-stopped
+ * reopened. An allow-while-idle alarm is one of the few things
+ * that can still wake a frozen process. Beta7 armed it at 5 minutes
+ * inexact; the 17:04 log showed the process frozen ~2 minutes after
+ * backgrounding, before the first alarm fired. Beta8 checks at 60s
+ * then every 75s (see KeepAlivePolicy), exact when the user granted
+ * SCHEDULE_EXACT_ALARM in the keep-alive setup guide, inexact
+ * otherwise. Honest boundary: a force-stopped
  * app or an aggressive OEM freezer can still suppress it — the real
  * fix is the battery exemption/autostart setup guided in Settings,
  * this only narrows the window when the system cooperates.
@@ -32,11 +37,7 @@ object GenerationCheckAlarm {
     private const val EXTRA_ATTEMPT = "attempt"
     private const val REQUEST_CODE = 4101
 
-    /** First check 5 minutes after submit, then every 5 minutes. */
-    const val INTERVAL_MS = 5 * 60 * 1000L
-
-    /** ~2 hours of wake-ups, matching the wake-lock safety cap. */
-    const val MAX_ATTEMPTS = 24
+    const val MAX_ATTEMPTS = KeepAlivePolicy.MAX_COMPLETION_CHECK_ATTEMPTS
 
     fun schedule(context: Context, attempt: Int = 1) {
         if (attempt > MAX_ATTEMPTS) {
@@ -56,12 +57,36 @@ object GenerationCheckAlarm {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + INTERVAL_MS,
-                pendingIntent
+            val delayMs = KeepAlivePolicy.completionCheckDelayMs(attempt)
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs
+            val canExact = try {
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    alarmManager.canScheduleExactAlarms()
+            } catch (e: Exception) {
+                false
+            }
+            var exact = false
+            if (KeepAlivePolicy.shouldUseExactAlarm(Build.VERSION.SDK_INT, canExact)) {
+                try {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent
+                    )
+                    exact = true
+                } catch (e: SecurityException) {
+                    // Permission revoked between check and schedule
+                    DebugLogger.w(TAG, "Exact alarm denied, falling back to inexact")
+                }
+            }
+            if (!exact) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent
+                )
+            }
+            DebugLogger.d(
+                TAG,
+                "Completion-check alarm armed (attempt $attempt, " +
+                    "${if (exact) "exact" else "inexact"}, in ${delayMs / 1000}s)"
             )
-            DebugLogger.d(TAG, "Completion-check alarm armed (attempt $attempt)")
         } catch (e: Exception) {
             DebugLogger.w(TAG, "Alarm schedule failed: ${e.message}")
         }

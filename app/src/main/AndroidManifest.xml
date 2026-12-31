@@ -15,6 +15,10 @@
     <!-- Ask the user to exempt the app from battery optimization so
          background generation is not frozen (guided in Settings) -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Exact completion-check alarms while a generation is pending (user-granted in
+         Settings > Background keep-alive). SCHEDULE_EXACT_ALARM, not USE_EXACT_ALARM:
+         the latter is auto-granted but reserved for alarm-clock/calendar apps. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- Notification permission (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
