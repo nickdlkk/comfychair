@@ -37,6 +37,12 @@ class KeepAliveSetupTest {
         }
     }
 
+    @Test fun vivoAutostartCandidatesIncludeKnownEntries() {
+        val components = KeepAliveSetup.autostartComponents(KeepAliveSetup.Vendor.VIVO)
+        assertTrue(components.any { it.second.endsWith("PurviewTabActivity") })
+        assertTrue(components.any { it.second.endsWith("AddWhiteListActivity") })
+    }
+
     @Test fun readinessNeedsNotificationBatteryAndNoRestriction() {
         assertTrue(
             KeepAliveSetup.Status(

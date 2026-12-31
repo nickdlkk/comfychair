@@ -84,8 +84,12 @@ object KeepAliveSetup {
         Vendor.VIVO -> listOf(
             "com.vivo.permissionmanager" to
                 "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+            "com.vivo.permissionmanager" to
+                "com.vivo.permissionmanager.activity.PurviewTabActivity",
             "com.iqoo.secure" to
-                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"
+                "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+            "com.iqoo.secure" to
+                "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"
         )
         Vendor.SAMSUNG -> listOf(
             "com.samsung.android.lool" to

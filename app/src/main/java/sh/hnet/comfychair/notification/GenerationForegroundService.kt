@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import sh.hnet.comfychair.MainActivity
@@ -46,7 +48,10 @@ import sh.hnet.comfychair.util.DebugLogger
  */
 class GenerationForegroundService : Service() {
 
-    private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    // Deliberately NOT Dispatchers.Main and not tied to any Activity:
+    // progress/completion handling must not stall with the UI thread
+    // or an Activity lifecycle. Cancelled only in onDestroy.
+    private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var webSocketMessagesJob: Job? = null
     private var webSocketStateJob: Job? = null
 
@@ -249,6 +254,8 @@ class GenerationForegroundService : Service() {
                     pendingPromptId = promptId
 
                     subscribeToWebSocket()
+                    logKeepAliveState()
+                    startHeartbeat()
 
                     // Update foreground notification to show "generating" state
                     val isVideo = contentType == "VIDEO"
@@ -346,6 +353,50 @@ class GenerationForegroundService : Service() {
      * This is the core of the background monitoring - it works independently
      * of the app's ViewModel lifecycle.
      */
+    /**
+     * One evidence line per generation: which allowances were actually
+     * in place when it started, so a frozen-process log can be told
+     * apart from a missing-whitelist log after the fact.
+     */
+    private fun logKeepAliveState() {
+        try {
+            val status = KeepAliveSetup.status(this)
+            DebugLogger.i(
+                TAG,
+                "Keep-alive state: batteryExempt=${status.batteryExempt}, " +
+                    "exactAlarm=${status.exactAlarmGranted}, " +
+                    "standbyBucket=${status.standbyBucket}, " +
+                    "backgroundRestricted=${status.backgroundRestricted}, " +
+                    "wakeLockHeld=${wakeLock?.isHeld}, wifiLockHeld=${wifiLock?.isHeld}"
+            )
+        } catch (e: Exception) {
+            DebugLogger.w(TAG, "Keep-alive state log failed: ${e.message}")
+        }
+    }
+
+    private var heartbeatJob: Job? = null
+
+    /**
+     * 30s heartbeat while a generation is pending. If the log shows
+     * heartbeats stopping dead at backgrounding while the ongoing
+     * notification stays in the shade, the whole process was frozen
+     * by the OEM — notification present does not mean process alive.
+     */
+    private fun startHeartbeat() {
+        if (heartbeatJob?.isActive == true) return
+        heartbeatJob = serviceScope.launch {
+            while (isActive && pendingPromptId != null) {
+                delay(30_000L)
+                if (pendingPromptId != null) {
+                    DebugLogger.d(
+                        TAG,
+                        "Heartbeat: pending generation alive, wakeLockHeld=${wakeLock?.isHeld}"
+                    )
+                }
+            }
+        }
+    }
+
     private fun subscribeToWebSocket() {
         // Guard: only subscribe once
         if (webSocketMessagesJob != null && webSocketStateJob != null) {

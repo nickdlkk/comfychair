@@ -153,6 +153,12 @@ fun KeepAliveSettingsPage(onNavigateBack: () -> Unit) {
                 ) { KeepAliveSetup.openAppDetails(context) }
             }
         }
+        if (vendor == KeepAliveSetup.Vendor.VIVO) {
+            // OriginOS/Funtouch freezes background apps aggressively;
+            // the generic rows are not enough, spell out every switch.
+            SettingsDescription(stringResource(R.string.desc_keepalive_vivo_steps))
+            SettingsDescription(stringResource(R.string.desc_keepalive_vivo_note))
+        }
         SettingsDescription(stringResource(R.string.desc_keepalive_note))
     }
 }
