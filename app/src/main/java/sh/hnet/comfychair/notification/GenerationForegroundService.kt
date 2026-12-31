@@ -55,6 +55,7 @@ class GenerationForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var lastProgressPercent: Int? = null
+    private var lastProgressUpdateMs: Long = 0L
 
     // Pending generation info from SharedPreferences (survives service restarts)
     private var pendingPromptId: String? = null
@@ -160,6 +161,9 @@ class GenerationForegroundService : Service() {
             } catch (e: Exception) {
                 DebugLogger.w(TAG, "notifyGenerationStarted: worker schedule failed: ${e.message}")
             }
+            // Alarm wake-up chain: periodic work alone did not run
+            // while the process was OEM-frozen (2026-12-31 log)
+            GenerationCheckAlarm.schedule(context)
         }
 
         /**
@@ -263,6 +267,17 @@ class GenerationForegroundService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /**
+     * Android 15 dataSync budget (6h per 24h) exhausted: the system
+     * requires stopping promptly. The pending record stays, so the
+     * alarm/worker/recovery paths still deliver the result.
+     */
+    override fun onTimeout(startId: Int) {
+        DebugLogger.w(TAG, "dataSync foreground-service timeout; stopping, pending record kept")
+        releaseLocks()
+        stopSelf()
+    }
 
     override fun onDestroy() {
         super.onDestroy()
@@ -404,9 +419,17 @@ class GenerationForegroundService : Service() {
             is WebSocketMessage.Progress -> {
                 // Progress carries no promptId; it belongs to whatever is
                 // executing, which is our pending job while we are running.
+                // Throttled: reposting every second (as the device log
+                // showed) wastes battery and risks rate-limiting.
                 val percent = KeepAlivePolicy.progressPercent(message.value, message.max)
-                if (percent != null && percent != lastProgressPercent && ownerId != null) {
+                val nowMs = System.currentTimeMillis()
+                if (percent != null && ownerId != null &&
+                    KeepAlivePolicy.shouldUpdateProgressNotification(
+                        lastProgressPercent, percent, lastProgressUpdateMs, nowMs
+                    )
+                ) {
                     lastProgressPercent = percent
+                    lastProgressUpdateMs = nowMs
                     NotificationHelper.showGeneratingNotification(
                         this, ownerId, contentType ?: "IMAGE", percent
                     )
@@ -536,7 +559,7 @@ class GenerationForegroundService : Service() {
                 startForeground(
                     NotificationConstants.NOTIFICATION_ID_FOREGROUND,
                     createForegroundNotification(),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
             } else {
                 startForeground(

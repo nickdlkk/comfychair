@@ -7,7 +7,14 @@
 
     <!-- Foreground service permissions (generation monitoring) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- dataSync: the service syncs generation state with the server.
+         A standard type OEM battery managers recognise, unlike
+         specialUse; Android 15 caps it at 6h/24h (onTimeout handled). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- Ask the user to exempt the app from battery optimization so
+         background generation is not frozen (guided in Settings) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Notification permission (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -83,11 +90,14 @@
             android:name=".notification.GenerationForegroundService"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="generation_monitoring" />
-        </service>
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Alarm wake-up fallback: check a pending generation even if
+             the process was frozen in the background -->
+        <receiver
+            android:name=".notification.GenerationCheckAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <!-- BootReceiver - restart foreground service after device reboot -->
         <receiver

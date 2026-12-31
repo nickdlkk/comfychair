@@ -33,6 +33,7 @@ sealed class SettingsRoute(val route: String) {
     // App
     data object Connection : SettingsRoute("connection_settings")
     data object Generation : SettingsRoute("generation_settings")
+    data object KeepAlive : SettingsRoute("keepalive_settings")
     data object MediaPrivacy : SettingsRoute("media_privacy_settings")
     data object Language : SettingsRoute("language_settings")
     data object WorkflowEditor : SettingsRoute("workflow_editor_settings")
@@ -52,7 +53,7 @@ sealed class SettingsRoute(val route: String) {
     companion object {
         val all: List<SettingsRoute>
             get() = listOf(
-                Server, Workflows, WorkflowDetail, ServerImport, Connection, Generation, MediaPrivacy, Language, WorkflowEditor, Materials,
+                Server, Workflows, WorkflowDetail, ServerImport, Connection, Generation, KeepAlive, MediaPrivacy, Language, WorkflowEditor, Materials,
                 Backup, Cache, DebugLog, Reset, About, WhatsNew, License, Licenses
             )
     }

@@ -28,6 +28,7 @@ import sh.hnet.comfychair.connection.WebSocketState
 import sh.hnet.comfychair.queue.JobRegistry
 import sh.hnet.comfychair.notification.GenerationForegroundService
 import sh.hnet.comfychair.notification.KeepAlivePolicy
+import sh.hnet.comfychair.notification.KeepAliveSetup
 import sh.hnet.comfychair.notification.NotificationHelper
 import sh.hnet.comfychair.notification.NotificationPermission
 import sh.hnet.comfychair.queue.JobStatus
@@ -702,6 +703,20 @@ class GenerationViewModel : ViewModel() {
 
         // First generation is when the notification prompt makes sense
         NotificationPermission.requestIfNeeded(context)
+
+        // Light, throttled hint when background keep-alive is not set
+        // up (battery exemption etc.): at most weekly, never blocking
+        // the generation; the permanent entry is Settings > Background
+        // keep-alive.
+        val setupStatus = KeepAliveSetup.status(context)
+        val nowMs = System.currentTimeMillis()
+        if (KeepAliveSetup.shouldPromptSetup(
+                setupStatus.isReady, KeepAliveSetup.lastPromptMs(context), nowMs
+            )
+        ) {
+            KeepAliveSetup.markPrompted(context, nowMs)
+            Toast.makeText(context, R.string.msg_keepalive_setup_hint, Toast.LENGTH_LONG).show()
+        }
 
         // Start keep-alive NOW, while still foreground: the submit
         // round-trip is exactly when the user backgrounds the app, and

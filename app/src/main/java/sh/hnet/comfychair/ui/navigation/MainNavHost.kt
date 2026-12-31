@@ -104,6 +104,7 @@ import sh.hnet.comfychair.viewmodel.ServerGalleryViewModel
 import sh.hnet.comfychair.ui.screens.settings.ConnectionSettingsPage
 import sh.hnet.comfychair.ui.screens.settings.DebugLogSettingsPage
 import sh.hnet.comfychair.ui.screens.settings.GenerationSettingsPage
+import sh.hnet.comfychair.ui.screens.settings.KeepAliveSettingsPage
 import sh.hnet.comfychair.ui.screens.settings.LanguageSettingsPage
 import sh.hnet.comfychair.ui.screens.settings.MediaPrivacySettingsPage
 import sh.hnet.comfychair.ui.screens.settings.ResetSettingsPage
@@ -449,6 +450,7 @@ fun MainNavHost(
                                 val back: () -> Unit = { navController.popBackStack() }
                                 composable(SettingsRoute.Connection.route) { ConnectionSettingsPage(settingsViewModel, back) }
                                 composable(SettingsRoute.Generation.route) { GenerationSettingsPage(settingsViewModel, back) }
+                                composable(SettingsRoute.KeepAlive.route) { KeepAliveSettingsPage(back) }
                                 composable(SettingsRoute.MediaPrivacy.route) { MediaPrivacySettingsPage(settingsViewModel, back) }
                                 composable(SettingsRoute.Language.route) { LanguageSettingsPage(back) }
                                 composable(SettingsRoute.WorkflowEditor.route) { WorkflowEditorSettingsPage(settingsViewModel, back) }

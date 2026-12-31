@@ -92,6 +92,26 @@ object KeepAlivePolicy {
         alreadyNotified: Boolean
     ): Boolean = hasPendingGeneration && !alreadyGenerating && !alreadyNotified
 
+    /** Minimum interval between foreground-notification progress updates. */
+    const val PROGRESS_NOTIFICATION_MIN_INTERVAL_MS = 5_000L
+
+    /**
+     * Whether a progress update is worth posting. The device log showed
+     * the notification being reposted about every second, which wastes
+     * battery and invites system rate-limiting; 5s (or reaching 100%)
+     * is plenty for a progress bar.
+     */
+    fun shouldUpdateProgressNotification(
+        lastPercent: Int?,
+        percent: Int,
+        lastUpdateMs: Long,
+        nowMs: Long
+    ): Boolean {
+        if (percent == lastPercent) return false
+        if (percent >= 100) return true
+        return nowMs - lastUpdateMs >= PROGRESS_NOTIFICATION_MIN_INTERVAL_MS
+    }
+
     /** Progress percent for the foreground notification, or null for indeterminate. */
     fun progressPercent(value: Int, max: Int): Int? {
         if (max <= 0) return null

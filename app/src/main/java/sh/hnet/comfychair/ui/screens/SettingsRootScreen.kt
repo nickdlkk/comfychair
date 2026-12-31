@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import sh.hnet.comfychair.R
 import sh.hnet.comfychair.connection.ConnectionManager
+import sh.hnet.comfychair.notification.KeepAliveSetup
 import sh.hnet.comfychair.navigation.MainRoute
 import sh.hnet.comfychair.navigation.SettingsRoute
 import sh.hnet.comfychair.storage.MediaStorageMode
@@ -94,6 +95,18 @@ fun SettingsRootScreen(viewModel: SettingsViewModel, onOpenPage: (SettingsRoute)
                     shapes, ImageVector.vectorResource(R.drawable.ic_auto_awesome), stringResource(R.string.title_settings_generation),
                     supporting = stringResource(R.string.desc_settings_generation_row)
                 ) { onOpenPage(SettingsRoute.Generation) }
+            }
+            row { shapes ->
+                val keepAliveReady = remember { KeepAliveSetup.status(context).isReady }
+                SettingsNavigationRow(
+                    shapes, ImageVector.vectorResource(R.drawable.ic_check_circle), stringResource(R.string.title_settings_keepalive),
+                    supporting = stringResource(
+                        if (keepAliveReady) R.string.label_keepalive_ready_short
+                        else R.string.label_keepalive_not_ready_short
+                    ),
+                    badge = if (keepAliveReady) null
+                    else stringResource(R.string.label_keepalive_action_needed)
+                ) { onOpenPage(SettingsRoute.KeepAlive) }
             }
             row { shapes ->
                 SettingsNavigationRow(

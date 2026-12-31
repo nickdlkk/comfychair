@@ -1280,4 +1280,35 @@
     <string name="sg_remove_output">移除输出</string>
     <string name="sg_connect_hint_inputs">点按高亮的输出或“添加”插口</string>
     <string name="sg_connect_hint_outputs">点按高亮的输入或“添加”插口</string>
+    <!-- 后台保活设置引导 -->
+    <string name="title_settings_keepalive">后台保活</string>
+    <string name="desc_settings_keepalive">让生成切后台也不断连、完成通知能送达。下面每项点进去就是对应的系统设置页。</string>
+    <string name="label_keepalive_ready">已就绪：切后台生成应能保持连接并收到完成通知。</string>
+    <string name="label_keepalive_not_ready">未就绪：切后台可能断连或收不到完成通知，点下面标了「去设置」的项。</string>
+    <string name="label_keepalive_ready_short">已就绪</string>
+    <string name="label_keepalive_not_ready_short">未就绪，点此设置</string>
+    <string name="label_keepalive_action_needed">去设置</string>
+    <string name="label_keepalive_notification">通知权限</string>
+    <string name="label_keepalive_granted">已授予</string>
+    <string name="label_keepalive_not_granted">未授予，进度和完成通知会被系统丢弃</string>
+    <string name="label_keepalive_battery">电池优化豁免</string>
+    <string name="label_keepalive_exempt">已豁免，系统不会为省电冻结本应用</string>
+    <string name="label_keepalive_not_exempt">未豁免，系统可能在后台冻结本应用</string>
+    <string name="label_keepalive_autostart">自启动 / 后台运行</string>
+    <string name="desc_keepalive_autostart_xiaomi">小米/红米：允许自启动，省电策略选「无限制」</string>
+    <string name="desc_keepalive_autostart_huawei">华为/荣耀：允许自启动、关联启动和后台活动</string>
+    <string name="desc_keepalive_autostart_oppo">OPPO/一加/realme：允许自启动和后台运行</string>
+    <string name="desc_keepalive_autostart_vivo">vivo/iQOO：允许后台启动和高耗电后台运行</string>
+    <string name="desc_keepalive_autostart_samsung">三星：把本应用移出休眠/深度休眠应用，电池选「不受限制」</string>
+    <string name="desc_keepalive_autostart_other">如系统提供，允许本应用自启动 / 后台运行不受限制</string>
+    <string name="label_keepalive_standby">应用待机分组</string>
+    <string name="label_keepalive_standby_active">活跃</string>
+    <string name="label_keepalive_standby_working">常用</string>
+    <string name="label_keepalive_standby_frequent">较少使用</string>
+    <string name="label_keepalive_standby_rare">很少使用，后台任务可能被推迟</string>
+    <string name="label_keepalive_standby_restricted">受限，后台任务被严格限制</string>
+    <string name="label_keepalive_standby_unknown">未知</string>
+    <string name="label_keepalive_background_restricted">系统已限制后台运行</string>
+    <string name="desc_keepalive_note">自启动是否允许读不回来，不计入上面的就绪状态。若都设置了切后台仍被冻结，再在最近任务里把本应用锁定。</string>
+    <string name="msg_keepalive_setup_hint">后台保活未就绪：切后台可能断连。到「设置 › 后台保活」开启。</string>
 </resources>

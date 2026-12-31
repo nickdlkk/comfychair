@@ -5,6 +5,8 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -55,6 +57,23 @@ class GenerationCheckWorker(
             )
 
             DebugLogger.d(TAG, "Scheduled periodic generation check")
+        }
+
+        /**
+         * One expedited check now (alarm wake-up path). Falls back to
+         * regular work when the expedited quota is exhausted.
+         */
+        fun scheduleExpeditedCheck(context: Context) {
+            try {
+                val request = OneTimeWorkRequestBuilder<GenerationCheckWorker>()
+                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    .addTag(NotificationConstants.WORK_TAG_GENERATION_CHECK)
+                    .build()
+                WorkManager.getInstance(context).enqueue(request)
+                DebugLogger.d(TAG, "Scheduled expedited generation check")
+            } catch (e: Exception) {
+                DebugLogger.w(TAG, "Expedited check schedule failed: ${e.message}")
+            }
         }
 
         /**

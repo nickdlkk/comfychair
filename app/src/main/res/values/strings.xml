@@ -1359,4 +1359,35 @@
     <string name="sg_remove_output">Remove output</string>
     <string name="sg_connect_hint_inputs">Tap a highlighted output or an add socket</string>
     <string name="sg_connect_hint_outputs">Tap a highlighted input or an add socket</string>
+    <!-- Background keep-alive setup guide -->
+    <string name="title_settings_keepalive">Background keep-alive</string>
+    <string name="desc_settings_keepalive">So a generation survives backgrounding: the connection stays up and the completion notification arrives. Each item below jumps to the system page that fixes it.</string>
+    <string name="label_keepalive_ready">Ready: background generation should stay connected and notify on completion.</string>
+    <string name="label_keepalive_not_ready">Not ready: background generation may disconnect or miss its completion notification. Tap the items marked below.</string>
+    <string name="label_keepalive_ready_short">Ready</string>
+    <string name="label_keepalive_not_ready_short">Not ready — tap to set up</string>
+    <string name="label_keepalive_action_needed">Set up</string>
+    <string name="label_keepalive_notification">Notifications</string>
+    <string name="label_keepalive_granted">Granted</string>
+    <string name="label_keepalive_not_granted">Not granted — progress and completion notifications are dropped</string>
+    <string name="label_keepalive_battery">Battery optimization exemption</string>
+    <string name="label_keepalive_exempt">Exempt — the system will not freeze the app for battery saving</string>
+    <string name="label_keepalive_not_exempt">Not exempt — the system may freeze the app in the background</string>
+    <string name="label_keepalive_autostart">Autostart / background running</string>
+    <string name="desc_keepalive_autostart_xiaomi">MIUI/HyperOS: allow autostart, and set battery saver to unrestricted for this app</string>
+    <string name="desc_keepalive_autostart_huawei">EMUI/HarmonyOS: allow autostart, secondary launch and background running for this app</string>
+    <string name="desc_keepalive_autostart_oppo">ColorOS: allow autostart and background running for this app</string>
+    <string name="desc_keepalive_autostart_vivo">OriginOS/Funtouch: allow background startup and high background power use for this app</string>
+    <string name="desc_keepalive_autostart_samsung">One UI: remove this app from sleeping/deep-sleeping apps, set battery to unrestricted</string>
+    <string name="desc_keepalive_autostart_other">Allow autostart / unrestricted background running for this app if your system offers it</string>
+    <string name="label_keepalive_standby">App standby bucket</string>
+    <string name="label_keepalive_standby_active">Active</string>
+    <string name="label_keepalive_standby_working">Working set</string>
+    <string name="label_keepalive_standby_frequent">Frequent</string>
+    <string name="label_keepalive_standby_rare">Rare — background work may be deferred</string>
+    <string name="label_keepalive_standby_restricted">Restricted — background work is heavily limited</string>
+    <string name="label_keepalive_standby_unknown">Unknown</string>
+    <string name="label_keepalive_background_restricted">Background restricted by system</string>
+    <string name="desc_keepalive_note">Autostart allowance cannot be read back, so it is not part of the ready state above. If everything is set and background generation still freezes, also lock the app in the recents screen.</string>
+    <string name="msg_keepalive_setup_hint">Background keep-alive is not set up: generation may disconnect when backgrounded. See Settings › Background keep-alive.</string>
 </resources>
