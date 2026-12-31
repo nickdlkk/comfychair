@@ -22,6 +22,7 @@ import sh.hnet.comfychair.cache.MediaStateHolder
 import sh.hnet.comfychair.cache.ResultThumbnails
 import sh.hnet.comfychair.connection.ConnectionManager
 import sh.hnet.comfychair.model.AuthCredentials
+import sh.hnet.comfychair.notification.NotificationHelper
 import sh.hnet.comfychair.notification.NotificationPermission
 import sh.hnet.comfychair.navigation.MainRoute
 import sh.hnet.comfychair.repository.GalleryRepository
@@ -328,11 +329,18 @@ class MainContainerActivity : ComponentActivity() {
         super.onResume()
         PrivacyUtils.applyRecentsScreenshotPolicy(this)
         val isGenerating = generationViewModel.generationState.value.isGenerating
+        // A persisted pending job counts too: after a kill the state
+        // above is gone, but the job still needs its connection back
+        val hasPending = NotificationHelper.hasPendingGeneration(this)
 
-        // Reconnect if generating (need the connection) or if the connection was lost in the background;
-        // otherwise, connection will be established on-demand when user taps Generate
-        if (!AppSettings.isOfflineMode(this) && (isGenerating || ConnectionManager.isReconnectPostponed)) {
-            ConnectionManager.attemptSilentReconnect()
+        // Reconnect if generating/pending (need the connection) or if the connection was lost in the background;
+        // otherwise, connection will be established on-demand when user taps Generate.
+        // forceProbe: a socket that merely looks Connected after
+        // backgrounding may be half-open and silently eat events.
+        if (!AppSettings.isOfflineMode(this) &&
+            (isGenerating || hasPending || ConnectionManager.isReconnectPostponed)
+        ) {
+            ConnectionManager.attemptSilentReconnect(forceProbe = isGenerating || hasPending)
         }
 
         // Check if there's a pending generation that may have completed while in background

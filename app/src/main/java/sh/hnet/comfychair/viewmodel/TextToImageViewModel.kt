@@ -280,7 +280,7 @@ class TextToImageViewModel : BaseGenerationViewModel<TextToImageUiState>() {
                 DebugLogger.i(TAG, "ImageGenerated: ${Obfuscator.promptId(promptId)}")
                 fetchGeneratedImage(promptId) { success ->
                     if (success) {
-                        generationViewModelRef?.completeGeneration(promptId)
+                        generationViewModelRef?.completeGeneration(promptId, cleanupKeepAlive = true)
                     }
                 }
             }

@@ -96,6 +96,7 @@ class GenerationCheckWorker(
         if (NotificationHelper.hasNotified(applicationContext, pendingGeneration.promptId)) {
             DebugLogger.d(TAG, "Already notified for this promptId, clearing pending")
             NotificationHelper.clearPendingGeneration(applicationContext)
+            GenerationForegroundService.stopIfIdle(applicationContext, otherActiveJobs(pendingGeneration.promptId))
             return Result.success()
         }
 
@@ -115,7 +116,7 @@ class GenerationCheckWorker(
                 NotificationHelper.markNotified(applicationContext, pendingGeneration.promptId)
                 NotificationHelper.clearPendingGeneration(applicationContext)
                 NotificationHelper.cancelGeneratingNotification(applicationContext)
-                GenerationForegroundService.stop(applicationContext)
+                GenerationForegroundService.stopIfIdle(applicationContext, otherActiveJobs(pendingGeneration.promptId))
                 Result.success()
             } else {
                 DebugLogger.d(TAG, "Generation not yet complete")
@@ -142,6 +143,13 @@ class GenerationCheckWorker(
             }
         }
     }
+
+    private fun otherActiveJobs(finishedPromptId: String): Int =
+        sh.hnet.comfychair.queue.JobRegistry.queueState.value.ownJobs.values.count {
+            (it.status == sh.hnet.comfychair.queue.JobStatus.PENDING ||
+                it.status == sh.hnet.comfychair.queue.JobStatus.EXECUTING) &&
+                it.promptId != finishedPromptId
+        }
 
     private object Obfuscator {
         fun promptId(id: String): String = if (id.length > 8) "${id.take(4)}...${id.takeLast(4)}" else id

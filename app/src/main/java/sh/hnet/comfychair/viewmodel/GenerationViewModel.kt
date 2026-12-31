@@ -288,6 +288,10 @@ class GenerationViewModel : ViewModel() {
                     // The running job, or another of ours waiting in the queue
                     isCurrent || message.isOwn -> {
                         applicationContext?.let { reportExecutionError(it, message) }
+                        // Terminal for this job: clear its pending record
+                        // and stop keep-alive if idle, even if the
+                        // service's own listener never ran (start refused)
+                        abandonPendingIfMatches(message.promptId ?: currentState.promptId)
                         if (isCurrent) resetGenerationState()
                     }
                     // Not known as ours yet: a job can fail before /prompt's answer registers it. Kept until the
@@ -636,6 +640,35 @@ class GenerationViewModel : ViewModel() {
     // Content type for current generation (used in submitWorkflow)
     private var generationContentType: ContentType = ContentType.IMAGE
 
+    /** Other tracked jobs still active, excluding [excludingPromptId]. */
+    private fun otherActiveJobs(excludingPromptId: String? = null): Int =
+        JobRegistry.queueState.value.ownJobs.values.count {
+            (it.status == JobStatus.PENDING || it.status == JobStatus.EXECUTING) &&
+                it.promptId != excludingPromptId
+        }
+
+    /**
+     * Stop the foreground service unless a pending record or another
+     * active job still needs keep-alive. Used for the placeholder
+     * started at Generate-tap time and every terminal path, so the
+     * service neither leaks nor drops a queued second job.
+     */
+    private fun stopForegroundServiceIfIdle(excludingPromptId: String? = null) {
+        applicationContext?.let { ctx ->
+            GenerationForegroundService.stopIfIdle(ctx, otherActiveJobs(excludingPromptId))
+        }
+    }
+
+    /** Drop the pending record if it belongs to [promptId], then stop the service if idle. */
+    private fun abandonPendingIfMatches(promptId: String?) {
+        val ctx = applicationContext ?: return
+        val pending = NotificationHelper.getPendingGeneration(ctx)
+        if (pending != null && (promptId == null || pending.promptId == promptId)) {
+            NotificationHelper.abandonPendingGeneration(ctx)
+        }
+        stopForegroundServiceIfIdle(excludingPromptId = promptId)
+    }
+
     /**
      * Start generation with the given workflow JSON
      * @param workflowJson The workflow JSON to submit
@@ -670,6 +703,13 @@ class GenerationViewModel : ViewModel() {
         // First generation is when the notification prompt makes sense
         NotificationPermission.requestIfNeeded(context)
 
+        // Start keep-alive NOW, while still foreground: the submit
+        // round-trip is exactly when the user backgrounds the app, and
+        // a foreground service started after that is refused. The
+        // prompt_id/pending record follow on submit success; every
+        // failure path below stops the placeholder if idle.
+        GenerationForegroundService.startPlaceholder(context, ownerId, contentType.name)
+
         // Ensure connection before starting - will try to reconnect if needed
         // Dialog is shown by ensureConnection if reconnection fails
         ConnectionManager.ensureConnection(context) { connected ->
@@ -678,6 +718,7 @@ class GenerationViewModel : ViewModel() {
             } else {
                 // Connection failed - dialog already shown by ensureConnection
                 // Don't show Toast (no error message) to avoid duplicate notifications
+                stopForegroundServiceIfIdle()
                 onResult(false, null, null)
             }
         }
@@ -762,6 +803,9 @@ class GenerationViewModel : ViewModel() {
                 claimError(promptId)?.let { error ->
                     JobRegistry.markFailed(promptId)
                     applicationContext?.let { ctx -> reportExecutionError(ctx, error) }
+                    // Already failed: the pending record + placeholder
+                    // started for it must not leak into recovery
+                    abandonPendingIfMatches(promptId)
                     mainHandler.post { onResult(true, promptId, null) }
                     return@submitPrompt
                 }
@@ -792,6 +836,9 @@ class GenerationViewModel : ViewModel() {
                 mainHandler.post { onResult(true, promptId, null) }
             } else {
                 DebugLogger.e(TAG, "Workflow submission failed: $failureType")
+                // Validation/submit failed: stop the placeholder unless
+                // another job still needs keep-alive
+                stopForegroundServiceIfIdle()
                 // For authentication errors, show the connection alert dialog instead of Toast
                 if (failureType == ConnectionFailure.AUTHENTICATION) {
                     mainHandler.post {
@@ -830,13 +877,7 @@ class GenerationViewModel : ViewModel() {
                 DebugLogger.w(TAG, "Failed to cancel generation")
             }
             // User abandoned the job: no recovery, no completion notification
-            applicationContext?.let { ctx ->
-                val pending = NotificationHelper.getPendingGeneration(ctx)
-                if (pending != null && (promptId == null || pending.promptId == promptId)) {
-                    NotificationHelper.abandonPendingGeneration(ctx)
-                    GenerationForegroundService.stop(ctx)
-                }
-            }
+            abandonPendingIfMatches(promptId ?: _generationState.value.promptId)
             resetGenerationState()
             dispatchEvent(GenerationEvent.GenerationCanceled)
             mainHandler.post { onResult(success) }
@@ -937,14 +978,8 @@ class GenerationViewModel : ViewModel() {
     /** Stop tracking a job that left the queue without running; a screen waiting for it stops waiting. */
     private fun forgetJob(promptId: String) {
         JobRegistry.removeJob(promptId)
-        applicationContext?.let { ctx ->
-            JobRegistry.saveState(ctx)
-            val pending = NotificationHelper.getPendingGeneration(ctx)
-            if (pending?.promptId == promptId) {
-                NotificationHelper.abandonPendingGeneration(ctx)
-                GenerationForegroundService.stop(ctx)
-            }
-        }
+        applicationContext?.let { ctx -> JobRegistry.saveState(ctx) }
+        abandonPendingIfMatches(promptId)
         if (_generationState.value.promptId == promptId) {
             resetGenerationState()
             dispatchEvent(GenerationEvent.GenerationCanceled)
@@ -956,7 +991,12 @@ class GenerationViewModel : ViewModel() {
      * @param promptId Optional promptId to verify - only resets if matches current generation.
      *                 This prevents late completion calls from clearing state for a different job.
      */
-    fun completeGeneration(promptId: String? = null) {
+    fun completeGeneration(promptId: String? = null, cleanupKeepAlive: Boolean = false) {
+        // Screen-side completion (result fetched): terminal for
+        // keep-alive even though dispatch may already have reset the
+        // state below. abandonPendingIfMatches only clears this job's
+        // record and stopIfIdle spares any newer active job.
+        if (cleanupKeepAlive) abandonPendingIfMatches(promptId)
         val currentPromptId = _generationState.value.promptId
 
         // If promptId specified, only reset if it matches current generation
@@ -1085,6 +1125,10 @@ class GenerationViewModel : ViewModel() {
                                 dispatchCompletionEvent(state.promptId, state.contentType)
                                 onResult(true, state.promptId)
                             } else {
+                                // Gone from history and queue: stale.
+                                // Clear pending + stop keep-alive with
+                                // the reset, or recovery resurrects it.
+                                abandonPendingIfMatches(state.promptId)
                                 resetGenerationState()
                                 onResult(false, null)
                             }
@@ -1106,6 +1150,7 @@ class GenerationViewModel : ViewModel() {
                         startCompletionPolling(state.promptId, state.contentType)
                         onResult(false, state.promptId)
                     } else {
+                        abandonPendingIfMatches(state.promptId)
                         resetGenerationState()
                         onResult(false, null)
                     }
@@ -1183,6 +1228,10 @@ class GenerationViewModel : ViewModel() {
         )
         saveGenerationState(context)
         checkServerForCompletion()
+        // The socket that submitted this job is gone (or half-open);
+        // re-establish it so progress/completion events flow again.
+        // forceProbe also tears down a zombie Connected socket.
+        ConnectionManager.attemptSilentReconnect(forceProbe = true)
     }
 
     /**

@@ -16,6 +16,69 @@ object KeepAlivePolicy {
     fun shouldReconnectInBackground(hasPendingGeneration: Boolean): Boolean =
         hasPendingGeneration
 
+    /** Reconnect attempts allowed when no generation is pending. */
+    const val MAX_RECONNECT_ATTEMPTS_NO_PENDING = 3
+
+    /**
+     * How long background reconnect keeps trying while a generation is
+     * pending. The attempt count is not capped in that case (a long
+     * generation outlasts any small attempt budget at 2/4/6s backoff);
+     * this window is the cap instead.
+     */
+    const val PENDING_RECONNECT_WINDOW_MS = 30 * 60 * 1000L
+
+    /** Attempt budget shown in reconnect state; unbounded while pending. */
+    fun maxReconnectAttempts(hasPendingGeneration: Boolean): Int =
+        if (hasPendingGeneration) Int.MAX_VALUE else MAX_RECONNECT_ATTEMPTS_NO_PENDING
+
+    /**
+     * Backoff before reconnect attempt [attempt] (1-based). While a
+     * generation is pending: 5/10/20/30s, capped at 30s, so a network
+     * that comes back is picked up within half a minute without
+     * hammering. Otherwise the original linear 2/4/6s.
+     */
+    fun reconnectDelayMs(attempt: Int, hasPendingGeneration: Boolean): Long {
+        val a = attempt.coerceAtLeast(1)
+        return if (hasPendingGeneration) {
+            when (a) {
+                1 -> 5_000L
+                2 -> 10_000L
+                3 -> 20_000L
+                else -> 30_000L
+            }
+        } else {
+            a * 2_000L
+        }
+    }
+
+    /**
+     * Whether auto-reconnect gives up. Without a pending generation the
+     * attempt budget decides; with one, only the time window does, so
+     * a generation running for minutes in the background never burns
+     * through its reconnects and then sits deaf until foregrounded.
+     */
+    fun shouldGiveUpReconnect(
+        attempts: Int,
+        hasPendingGeneration: Boolean,
+        elapsedMs: Long
+    ): Boolean = if (hasPendingGeneration) {
+        elapsedMs >= PENDING_RECONNECT_WINDOW_MS
+    } else {
+        attempts >= MAX_RECONNECT_ATTEMPTS_NO_PENDING
+    }
+
+    /**
+     * Whether the foreground service may stop: only when no pending
+     * generation record remains and no other tracked job is still
+     * active. The pending record is a single slot, so a second queued
+     * job can exist without owning it; stopping then would drop
+     * keep-alive for that job.
+     */
+    fun shouldStopForegroundService(
+        hasPendingGeneration: Boolean,
+        otherActiveJobs: Int
+    ): Boolean = !hasPendingGeneration && otherActiveJobs <= 0
+
     /**
      * Whether a persisted pending generation should be recovered (state
      * restored + /history checked) on foreground/cold start. A job the user

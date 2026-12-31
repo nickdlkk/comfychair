@@ -150,6 +150,13 @@ object ConnectionManager {
 
     // WebSocket management
     private var reconnectAttempts = 0
+    // When the current reconnect window opened (first schedule after a
+    // loss); while a generation is pending the window, not the attempt
+    // count, caps background reconnect (see KeepAlivePolicy).
+    private var reconnectWindowStartedAtMs = 0L
+    // Set when retrying cannot help (auth/certificate) or on logout;
+    // cleared by a manual/silent reconnect session or a successful open.
+    private var reconnectGaveUp = false
     // A connection lost while the app was in the background, reconnected when it's back (see scheduleReconnect)
     @Volatile
     var isReconnectPostponed = false
@@ -380,6 +387,7 @@ object ConnectionManager {
         pendingReconnectJob?.cancel()
         pendingReconnectJob = null
         reconnectAttempts = MAX_RECONNECT_ATTEMPTS  // Prevent reconnection attempts
+        reconnectGaveUp = true
         disconnect()
     }
 
@@ -390,6 +398,8 @@ object ConnectionManager {
     fun resetReconnectAttempts() {
         DebugLogger.i(TAG, "Resetting reconnect attempts")
         reconnectAttempts = 0
+        reconnectWindowStartedAtMs = 0L
+        reconnectGaveUp = false
         _webSocketState.value = WebSocketState.Disconnected
     }
 
@@ -402,8 +412,15 @@ object ConnectionManager {
         pendingReconnectJob?.cancel()
         pendingReconnectJob = null
         isReconnectPostponed = false
+        // A deliberate reconnect entry point re-arms auto-reconnect
+        reconnectGaveUp = false
         return ++reconnectionSessionId
     }
+
+    private fun hasPendingGeneration(): Boolean =
+        _applicationContext?.let {
+            sh.hnet.comfychair.notification.NotificationHelper.hasPendingGeneration(it)
+        } ?: false
 
     /**
      * Check if a reconnection session is still valid.
@@ -581,11 +598,37 @@ object ConnectionManager {
      * - If reconnect succeeds, app continues normally
      * - If reconnect fails, sets Failed state (dialog will appear via normal ViewModel flow)
      */
-    fun attemptSilentReconnect() {
-        // Already connected or connecting - don't interfere
-        if (_webSocketState.value is WebSocketState.Connected ||
-            _webSocketState.value is WebSocketState.Connecting) {
+    fun attemptSilentReconnect(forceProbe: Boolean = false) {
+        // A connection attempt is already running - don't interfere
+        if (_webSocketState.value is WebSocketState.Connecting) {
             DebugLogger.d(TAG, "attemptSilentReconnect: state=${_webSocketState.value}, skipping")
+            return
+        }
+        if (_webSocketState.value is WebSocketState.Connected) {
+            if (!forceProbe) {
+                DebugLogger.d(TAG, "attemptSilentReconnect: state=${_webSocketState.value}, skipping")
+                return
+            }
+            // Half-open check: after backgrounding the socket can look
+            // Connected while being dead (no FIN ever arrived), and
+            // every completion event on it is silently lost. Probe the
+            // HTTP side; only tear the socket down if that fails too.
+            val probeClient = _client ?: return
+            val probeSession = startNewReconnectionSession()
+            DebugLogger.i(TAG, "attemptSilentReconnect: probing apparently-connected socket")
+            probeClient.testConnection { success, _, _, failureType ->
+                if (!isSessionValid(probeSession)) return@testConnection
+                if (success) {
+                    DebugLogger.i(TAG, "attemptSilentReconnect: probe ok, socket is alive")
+                    reconnectAttempts = 0
+                    reconnectWindowStartedAtMs = 0L
+                } else {
+                    DebugLogger.w(TAG, "attemptSilentReconnect: probe failed ($failureType), socket is half-open; reconnecting")
+                    _webSocketState.value = WebSocketState.Disconnected
+                    probeClient.closeWebSocket()
+                    scheduleReconnect()
+                }
+            }
             return
         }
 
@@ -612,7 +655,17 @@ object ConnectionManager {
             if (success) {
                 DebugLogger.i(TAG, "Silent reconnect succeeded, opening WebSocket")
                 reconnectAttempts = 0
+                reconnectWindowStartedAtMs = 0L
                 openWebSocket()
+            } else if (hasPendingGeneration() &&
+                failureType != ConnectionFailure.AUTHENTICATION &&
+                failureType != ConnectionFailure.CERTIFICATE
+            ) {
+                // A generation is waiting on this connection: keep
+                // retrying on the pending backoff instead of landing
+                // in Failed and going deaf until the next resume.
+                DebugLogger.w(TAG, "Silent reconnect failed: $failureType; pending generation, scheduling retry")
+                scheduleReconnect()
             } else {
                 DebugLogger.w(TAG, "Silent reconnect failed: $failureType")
                 _webSocketState.value = WebSocketState.Failed(
@@ -670,6 +723,8 @@ object ConnectionManager {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 DebugLogger.i(TAG, "WebSocket connected")
                 reconnectAttempts = 0
+                reconnectWindowStartedAtMs = 0L
+                reconnectGaveUp = false
                 _webSocketState.value = WebSocketState.Connected
 
                 // Clear any pending connection dialog and reset flags
@@ -896,9 +951,7 @@ object ConnectionManager {
         // Exception: while a generation is pending, the foreground service holds wake/Wi-Fi locks,
         // so the network stays up and reconnecting in the background is how the completion
         // event (and its notification) is heard at all.
-        val hasPendingGeneration = _applicationContext?.let {
-            sh.hnet.comfychair.notification.NotificationHelper.hasPendingGeneration(it)
-        } ?: false
+        val hasPendingGeneration = hasPendingGeneration()
         if (!isAppStarted() &&
             !sh.hnet.comfychair.notification.KeepAlivePolicy.shouldReconnectInBackground(hasPendingGeneration)
         ) {
@@ -915,8 +968,29 @@ object ConnectionManager {
             return
         }
 
-        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-            DebugLogger.w(TAG, "Max reconnect attempts reached")
+        if (reconnectGaveUp) {
+            DebugLogger.d(TAG, "scheduleReconnect: gave up (auth/certificate/logout), not retrying")
+            return
+        }
+
+        // While a generation is pending there is no attempt cap: the
+        // old 3 attempts at 2/4/6s burned out in ~12s, long before a
+        // background generation finished, and the completion event
+        // was never heard. The 30-minute window caps it instead.
+        val nowMs = System.currentTimeMillis()
+        if (reconnectWindowStartedAtMs == 0L) reconnectWindowStartedAtMs = nowMs
+        val elapsedMs = nowMs - reconnectWindowStartedAtMs
+        if (sh.hnet.comfychair.notification.KeepAlivePolicy.shouldGiveUpReconnect(
+                attempts = reconnectAttempts,
+                hasPendingGeneration = hasPendingGeneration,
+                elapsedMs = elapsedMs
+            )
+        ) {
+            DebugLogger.w(
+                TAG,
+                "Reconnect giving up (attempts=$reconnectAttempts, pending=$hasPendingGeneration, elapsedMs=$elapsedMs)"
+            )
+            reconnectGaveUp = true
             _webSocketState.value = WebSocketState.Failed(
                 reason = "Max reconnect attempts reached",
                 failureType = ConnectionFailure.NETWORK
@@ -925,10 +999,15 @@ object ConnectionManager {
         }
 
         reconnectAttempts++
-        _webSocketState.value = WebSocketState.Reconnecting(reconnectAttempts, MAX_RECONNECT_ATTEMPTS)
+        _webSocketState.value = WebSocketState.Reconnecting(
+            reconnectAttempts,
+            sh.hnet.comfychair.notification.KeepAlivePolicy.maxReconnectAttempts(hasPendingGeneration)
+        )
 
-        // Linear delay: 2s, 4s, 6s for attempts 1, 2, 3
-        val delayMs = (reconnectAttempts * 2000).toLong()
+        // Pending: 5/10/20/30s capped. Otherwise linear 2s, 4s, 6s.
+        val delayMs = sh.hnet.comfychair.notification.KeepAlivePolicy.reconnectDelayMs(
+            reconnectAttempts, hasPendingGeneration
+        )
         val sessionId = reconnectionSessionId  // Capture current session
 
         pendingReconnectJob = scope.launch {
@@ -964,6 +1043,7 @@ object ConnectionManager {
                 // Auth or certificate failure - retrying won't help, the user decides on the login screen
                 DebugLogger.w(TAG, "Reconnection rejected: $failureType")
                 reconnectAttempts = MAX_RECONNECT_ATTEMPTS  // Prevent further retries
+                reconnectGaveUp = true
                 _webSocketState.value = WebSocketState.Failed(
                     reason = errorMessage,
                     failureType = failureType

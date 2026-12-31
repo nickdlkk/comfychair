@@ -1155,7 +1155,7 @@ class ImageToImageViewModel : BaseGenerationViewModel<ImageToImageUiState>() {
                 DebugLogger.i(TAG, "ImageGenerated: ${Obfuscator.promptId(promptId)}")
                 fetchGeneratedImage(promptId) { success ->
                     if (success) {
-                        generationViewModelRef?.completeGeneration(promptId)
+                        generationViewModelRef?.completeGeneration(promptId, cleanupKeepAlive = true)
                     }
                     // If not successful, don't complete - will retry on next return
                 }

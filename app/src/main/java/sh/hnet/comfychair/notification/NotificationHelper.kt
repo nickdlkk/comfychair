@@ -319,11 +319,14 @@ object NotificationHelper {
      */
     fun savePendingGeneration(context: Context, promptId: String, ownerId: String, contentType: String) {
         val prefs = context.getSharedPreferences(NotificationConstants.PREFS_NAME, Context.MODE_PRIVATE)
+        // commit(), not apply(): the whole point of this record is to
+        // survive the process being killed right after submit, and an
+        // async apply() can lose that race.
         prefs.edit().apply {
             putString(NotificationConstants.PREF_PENDING_GENERATION, promptId)
             putString(NotificationConstants.PREF_PENDING_OWNER, ownerId)
             putString(NotificationConstants.PREF_PENDING_CONTENT_TYPE, contentType)
-            apply()
+            commit()
         }
         DebugLogger.d(TAG, "Saved pending generation: promptId=${Obfuscator.promptId(promptId)}, owner=$ownerId")
     }
@@ -337,7 +340,7 @@ object NotificationHelper {
             remove(NotificationConstants.PREF_PENDING_GENERATION)
             remove(NotificationConstants.PREF_PENDING_OWNER)
             remove(NotificationConstants.PREF_PENDING_CONTENT_TYPE)
-            apply()
+            commit()
         }
     }
 
@@ -380,7 +383,7 @@ object NotificationHelper {
             val toRemove = notifiedIds.take(notifiedIds.size - 50)
             notifiedIds.removeAll(toRemove.toSet())
         }
-        prefs.edit().putStringSet(NotificationConstants.PREF_NOTIFIED_PROMPT_IDS, notifiedIds).apply()
+        prefs.edit().putStringSet(NotificationConstants.PREF_NOTIFIED_PROMPT_IDS, notifiedIds).commit()
     }
 
     /**
@@ -435,6 +438,16 @@ object NotificationHelper {
 
         // Clear pending generation
         clearPendingGeneration(context)
+
+        // Completion found via polling/fetch (not the service's own
+        // WebSocket listener) must not leave the foreground service
+        // running; stop it unless another job is still active.
+        val otherActive = sh.hnet.comfychair.queue.JobRegistry.queueState.value.ownJobs.values.count {
+            (it.status == sh.hnet.comfychair.queue.JobStatus.PENDING ||
+                it.status == sh.hnet.comfychair.queue.JobStatus.EXECUTING) &&
+                it.promptId != promptId
+        }
+        GenerationForegroundService.stopIfIdle(context, otherActive)
     }
 }
 

@@ -39,6 +39,48 @@ class KeepAlivePolicyTest {
         )
     }
 
+    @Test fun reconnectBackoffWhilePendingCapsAtThirtySeconds() {
+        assertEquals(5_000L, KeepAlivePolicy.reconnectDelayMs(1, hasPendingGeneration = true))
+        assertEquals(10_000L, KeepAlivePolicy.reconnectDelayMs(2, hasPendingGeneration = true))
+        assertEquals(20_000L, KeepAlivePolicy.reconnectDelayMs(3, hasPendingGeneration = true))
+        assertEquals(30_000L, KeepAlivePolicy.reconnectDelayMs(4, hasPendingGeneration = true))
+        assertEquals(30_000L, KeepAlivePolicy.reconnectDelayMs(50, hasPendingGeneration = true))
+        // No pending generation: original linear 2/4/6s
+        assertEquals(2_000L, KeepAlivePolicy.reconnectDelayMs(1, hasPendingGeneration = false))
+        assertEquals(4_000L, KeepAlivePolicy.reconnectDelayMs(2, hasPendingGeneration = false))
+        assertEquals(6_000L, KeepAlivePolicy.reconnectDelayMs(3, hasPendingGeneration = false))
+    }
+
+    @Test fun reconnectGivesUpByAttemptsOnlyWithoutPending() {
+        // Without pending: the 3-attempt budget decides, elapsed time does not
+        assertFalse(KeepAlivePolicy.shouldGiveUpReconnect(2, hasPendingGeneration = false, elapsedMs = 999_999_999L))
+        assertTrue(KeepAlivePolicy.shouldGiveUpReconnect(3, hasPendingGeneration = false, elapsedMs = 0L))
+        // With pending: attempts never give up inside the window, however many
+        assertFalse(KeepAlivePolicy.shouldGiveUpReconnect(100, hasPendingGeneration = true, elapsedMs = 60_000L))
+        assertFalse(
+            KeepAlivePolicy.shouldGiveUpReconnect(
+                100, hasPendingGeneration = true,
+                elapsedMs = KeepAlivePolicy.PENDING_RECONNECT_WINDOW_MS - 1
+            )
+        )
+        // ...but the window itself is the cap
+        assertTrue(
+            KeepAlivePolicy.shouldGiveUpReconnect(
+                100, hasPendingGeneration = true,
+                elapsedMs = KeepAlivePolicy.PENDING_RECONNECT_WINDOW_MS
+            )
+        )
+        assertEquals(Int.MAX_VALUE, KeepAlivePolicy.maxReconnectAttempts(hasPendingGeneration = true))
+        assertEquals(3, KeepAlivePolicy.maxReconnectAttempts(hasPendingGeneration = false))
+    }
+
+    @Test fun foregroundServiceStopsOnlyWhenNothingElseActive() {
+        assertTrue(KeepAlivePolicy.shouldStopForegroundService(hasPendingGeneration = false, otherActiveJobs = 0))
+        assertFalse(KeepAlivePolicy.shouldStopForegroundService(hasPendingGeneration = true, otherActiveJobs = 0))
+        assertFalse(KeepAlivePolicy.shouldStopForegroundService(hasPendingGeneration = false, otherActiveJobs = 1))
+        assertFalse(KeepAlivePolicy.shouldStopForegroundService(hasPendingGeneration = true, otherActiveJobs = 2))
+    }
+
     @Test fun progressPercentClampsAndHandlesUnknownMax() {
         assertEquals(0, KeepAlivePolicy.progressPercent(0, 25))
         assertEquals(40, KeepAlivePolicy.progressPercent(10, 25))

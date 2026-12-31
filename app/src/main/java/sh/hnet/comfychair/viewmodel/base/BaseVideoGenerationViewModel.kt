@@ -356,7 +356,7 @@ abstract class BaseVideoGenerationViewModel<UiState> : BaseGenerationViewModel<U
                 updateVideo { VideoResult(currentVideoUri = uri, generationOutputs = outputs) }
                 // Remove the stored preview too, so it isn't restored after a restart
                 viewModelScope.launch { MediaStateHolder.evictAndDeleteFromDisk(context, previewKey) }
-                generationViewModelRef?.completeGeneration(promptId)
+                generationViewModelRef?.completeGeneration(promptId, cleanupKeepAlive = true)
             } else {
                 // Generation isn't completed, so the fetch is retried on the next return
                 DebugLogger.w(tag, "Video fetch failed")

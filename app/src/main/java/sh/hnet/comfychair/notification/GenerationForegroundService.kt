@@ -23,6 +23,8 @@ import sh.hnet.comfychair.R
 import sh.hnet.comfychair.connection.ConnectionManager
 import sh.hnet.comfychair.connection.WebSocketMessage
 import sh.hnet.comfychair.connection.WebSocketState
+import sh.hnet.comfychair.queue.JobRegistry
+import sh.hnet.comfychair.queue.JobStatus
 import sh.hnet.comfychair.util.DebugLogger
 
 /**
@@ -71,6 +73,12 @@ class GenerationForegroundService : Service() {
 
         // Intent action to notify service of new generation
         const val ACTION_GENERATION_STARTED = "sh.hnet.comfychair.action.GENERATION_STARTED"
+
+        // Placeholder start at Generate-tap time, before a prompt_id
+        // exists: the service (and its locks) must already be up while
+        // the app is still foreground, because starting a foreground
+        // service after backgrounding is exactly what Android forbids.
+        const val ACTION_GENERATION_PLACEHOLDER = "sh.hnet.comfychair.action.GENERATION_PLACEHOLDER"
         const val EXTRA_OWNER_ID = "owner_id"
         const val EXTRA_CONTENT_TYPE = "content_type"
         const val EXTRA_PROMPT_ID = "prompt_id"
@@ -83,10 +91,44 @@ class GenerationForegroundService : Service() {
             val intent = Intent(context, GenerationForegroundService::class.java).apply {
                 action = ACTION_START
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            startSafely(context, intent, "start")
+        }
+
+        /**
+         * Start the service as a placeholder the moment the user taps
+         * Generate, while the app is still foreground. The prompt_id
+         * (and pending record) follow via [notifyGenerationStarted]
+         * once the submit returns; if the submit fails the caller
+         * stops the placeholder via [stopIfIdle].
+         */
+        fun startPlaceholder(context: Context, ownerId: String, contentType: String) {
+            val intent = Intent(context, GenerationForegroundService::class.java).apply {
+                action = ACTION_GENERATION_PLACEHOLDER
+                putExtra(EXTRA_OWNER_ID, ownerId)
+                putExtra(EXTRA_CONTENT_TYPE, contentType)
+            }
+            startSafely(context, intent, "startPlaceholder")
+        }
+
+        /**
+         * Starting a foreground service can be refused (background
+         * start restrictions, OEM policy, ...). That must never crash
+         * the process: keep-alive degrades to the persisted pending
+         * record + history recovery, which need no service.
+         */
+        private fun startSafely(context: Context, intent: Intent, what: String) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (e: Exception) {
+                DebugLogger.w(
+                    TAG,
+                    "$what: foreground service start refused (${e::class.simpleName}: ${e.message}); " +
+                        "falling back to pending record + recovery"
+                )
             }
         }
 
@@ -109,20 +151,45 @@ class GenerationForegroundService : Service() {
             // Must be startForegroundService: the service may not be running
             // yet, and a plain startService from a backgrounded app is
             // rejected on Android 8+ (and never promotes to foreground).
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            // If even that is refused, the pending record saved above
+            // plus the worker/recovery paths still deliver the result.
+            startSafely(context, intent, "notifyGenerationStarted")
             // Fallback poll in case the process is killed anyway
-            GenerationCheckWorker.schedule(context)
+            try {
+                GenerationCheckWorker.schedule(context)
+            } catch (e: Exception) {
+                DebugLogger.w(TAG, "notifyGenerationStarted: worker schedule failed: ${e.message}")
+            }
         }
 
         /**
          * Stop the foreground service.
          */
         fun stop(context: Context) {
-            context.stopService(Intent(context, GenerationForegroundService::class.java))
+            try {
+                context.stopService(Intent(context, GenerationForegroundService::class.java))
+            } catch (e: Exception) {
+                DebugLogger.w(TAG, "stop failed: ${e.message}")
+            }
+        }
+
+        /**
+         * Stop only when nothing needs keep-alive any more: no pending
+         * record and no other tracked job still active. [otherActiveJobs]
+         * is counted by the caller (excluding the job that just ended),
+         * since the pending record is a single slot and a second queued
+         * job may not own it.
+         */
+        fun stopIfIdle(context: Context, otherActiveJobs: Int) {
+            val hasPending = NotificationHelper.hasPendingGeneration(context)
+            if (KeepAlivePolicy.shouldStopForegroundService(hasPending, otherActiveJobs)) {
+                stop(context)
+            } else {
+                DebugLogger.d(
+                    TAG,
+                    "stopIfIdle: keeping service (hasPending=$hasPending, otherActiveJobs=$otherActiveJobs)"
+                )
+            }
         }
     }
 
@@ -147,7 +214,24 @@ class GenerationForegroundService : Service() {
                 // Just started - subscribe to WebSocket
                 subscribeToWebSocket()
             }
+            ACTION_GENERATION_PLACEHOLDER -> {
+                // Generate tapped, submit still in flight: hold locks and
+                // show the generating notification from the start.
+                acquireLocks()
+                val ownerId = intent.getStringExtra(EXTRA_OWNER_ID)
+                val contentType = intent.getStringExtra(EXTRA_CONTENT_TYPE) ?: "IMAGE"
+                if (ownerId != null) {
+                    pendingOwnerId = ownerId
+                    pendingContentType = contentType
+                    subscribeToWebSocket()
+                    showGeneratingNotification(ownerId, if (contentType == "VIDEO") "VIDEO" else "IMAGE")
+                }
+            }
             ACTION_GENERATION_STARTED -> {
+                // Refresh the locks per generation: a placeholder (or a
+                // previous job) may have held them long enough that the
+                // wake-lock timeout is partly burned.
+                acquireLocks()
                 val ownerId = intent.getStringExtra(EXTRA_OWNER_ID)
                 val contentType = intent.getStringExtra(EXTRA_CONTENT_TYPE) ?: "IMAGE"
                 val promptId = intent.getStringExtra(EXTRA_PROMPT_ID)
@@ -188,6 +272,9 @@ class GenerationForegroundService : Service() {
     }
 
     private fun acquireLocks() {
+        // Refresh semantics: drop any previous hold first so the
+        // wake-lock timeout restarts for this generation.
+        releaseLocks()
         try {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = powerManager.newWakeLock(
@@ -311,7 +398,7 @@ class GenerationForegroundService : Service() {
                         NotificationHelper.markNotified(this, promptId)
                         NotificationHelper.showFailureNotification(this, promptId)
                     }
-                    stopSelf()
+                    stopSelfIfIdle(promptId)
                 }
             }
             is WebSocketMessage.Progress -> {
@@ -382,7 +469,13 @@ class GenerationForegroundService : Service() {
         // Check if we've already notified for this promptId
         if (NotificationHelper.hasNotified(this, promptId)) {
             DebugLogger.d(TAG, "Already notified for promptId ${Obfuscator.promptId(promptId)}, skipping")
-            stopSelf()
+            // Still clear the record, or recovery keeps resurrecting a
+            // finished job and the service leaks.
+            NotificationHelper.clearPendingGeneration(this)
+            pendingPromptId = null
+            pendingOwnerId = null
+            pendingContentType = null
+            stopSelfIfIdle(promptId)
             return
         }
 
@@ -408,25 +501,54 @@ class GenerationForegroundService : Service() {
             isVideo = isVideo
         )
 
-        // Stop the foreground service
-        stopSelf()
+        // Stop the foreground service, unless another job still needs it
+        stopSelfIfIdle(promptId)
+    }
+
+    /**
+     * Stop unless another tracked job is still active (the pending
+     * record is a single slot; a queued second job may rely on this
+     * service without owning the record).
+     */
+    private fun stopSelfIfIdle(finishedPromptId: String) {
+        val otherActive = JobRegistry.queueState.value.ownJobs.values.count {
+            (it.status == JobStatus.PENDING || it.status == JobStatus.EXECUTING) &&
+                it.promptId != finishedPromptId
+        }
+        if (KeepAlivePolicy.shouldStopForegroundService(
+                hasPendingGeneration = NotificationHelper.hasPendingGeneration(this),
+                otherActiveJobs = otherActive
+            )
+        ) {
+            stopSelf()
+        } else {
+            DebugLogger.d(TAG, "Keeping service for $otherActive other active job(s)")
+            acquireLocks()
+        }
     }
 
     /**
      * Start the service in foreground with an initial notification.
      */
     private fun startForegroundWithNotification() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NotificationConstants.NOTIFICATION_ID_FOREGROUND,
-                createForegroundNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(
-                NotificationConstants.NOTIFICATION_ID_FOREGROUND,
-                createForegroundNotification()
-            )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NotificationConstants.NOTIFICATION_ID_FOREGROUND,
+                    createForegroundNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(
+                    NotificationConstants.NOTIFICATION_ID_FOREGROUND,
+                    createForegroundNotification()
+                )
+            }
+        } catch (e: Exception) {
+            // Promotion refused: stop cleanly instead of crashing the
+            // process; pending record + recovery still apply.
+            DebugLogger.w(TAG, "startForeground refused: ${e::class.simpleName}: ${e.message}")
+            stopSelf()
         }
     }
 
