@@ -75,12 +75,6 @@ class GenerationCheckWorker(
             return Result.success()
         }
 
-        // Check if connected to a server
-        if (!ConnectionManager.isConnected) {
-            DebugLogger.d(TAG, "Not connected, skipping check")
-            return Result.retry()
-        }
-
         val pendingGeneration = NotificationHelper.getPendingGeneration(applicationContext)
         if (pendingGeneration == null) {
             DebugLogger.d(TAG, "No pending generation info")
@@ -89,9 +83,12 @@ class GenerationCheckWorker(
 
         DebugLogger.i(TAG, "Checking pending generation: promptId=${Obfuscator.promptId(pendingGeneration.promptId)}, ownerId=${pendingGeneration.ownerId}")
 
+        // After a process kill there is no client until the user reconnects;
+        // retrying with backoff keeps the pending job checked once a client
+        // exists again instead of dropping the fallback on the floor.
         val client = ConnectionManager.clientOrNull
         if (client == null) {
-            DebugLogger.w(TAG, "ComfyUIClient not available")
+            DebugLogger.w(TAG, "ComfyUIClient not available yet, will retry")
             return Result.retry()
         }
 
@@ -117,6 +114,8 @@ class GenerationCheckWorker(
                 )
                 NotificationHelper.markNotified(applicationContext, pendingGeneration.promptId)
                 NotificationHelper.clearPendingGeneration(applicationContext)
+                NotificationHelper.cancelGeneratingNotification(applicationContext)
+                GenerationForegroundService.stop(applicationContext)
                 Result.success()
             } else {
                 DebugLogger.d(TAG, "Generation not yet complete")
@@ -135,8 +134,10 @@ class GenerationCheckWorker(
         return suspendCancellableCoroutine { continuation ->
             client.fetchHistory(promptId) { historyJson ->
                 if (continuation.isActive) {
-                    // History exists = generation complete
-                    continuation.resume(historyJson != null)
+                    // Complete only when the history entry carries outputs;
+                    // an empty/absent entry means still running or unknown.
+                    val outputs = historyJson?.optJSONObject(promptId)?.optJSONObject("outputs")
+                    continuation.resume(outputs != null && outputs.length() > 0)
                 }
             }
         }

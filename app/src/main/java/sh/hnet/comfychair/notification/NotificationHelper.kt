@@ -63,7 +63,12 @@ object NotificationHelper {
     /**
      * Show the foreground notification indicating generation is in progress.
      */
-    fun showGeneratingNotification(context: Context, ownerId: String, contentType: String) {
+    fun showGeneratingNotification(
+        context: Context,
+        ownerId: String,
+        contentType: String,
+        progressPercent: Int? = null
+    ) {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
         // Intent to open the app when notification is tapped
@@ -84,10 +89,19 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, NotificationConstants.CHANNEL_ID_FOREGROUND)
             .setContentTitle(title)
-            .setContentText(context.getString(R.string.notification_generating_progress))
+            .setContentText(
+                if (progressPercent != null) {
+                    context.getString(R.string.notification_generating_percent, progressPercent)
+                } else {
+                    context.getString(R.string.notification_generating_progress)
+                }
+            )
             .setSmallIcon(R.drawable.ic_notification)
             .setOngoing(true)
-            .setProgress(0, 0, true)
+            .apply {
+                if (progressPercent != null) setProgress(100, progressPercent, false)
+                else setProgress(0, 0, true)
+            }
             .setContentIntent(pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -258,6 +272,46 @@ object NotificationHelper {
             DebugLogger.e(TAG, "Failed to save notification bitmap: ${e.message}")
             null
         }
+    }
+
+    /**
+     * Show the failure notification (same channel/ID family as completion,
+     * so a job never leaves both a completion and a failure notification).
+     */
+    fun showFailureNotification(context: Context, promptId: String) {
+        createNotificationChannels(context)
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val viewIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val viewPendingIntent = PendingIntent.getActivity(
+            context,
+            promptId.hashCode(),
+            viewIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, NotificationConstants.CHANNEL_ID_COMPLETION)
+            .setContentTitle(context.getString(R.string.notification_generation_failed))
+            .setContentText(context.getString(R.string.notification_generation_failed_text))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(viewPendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .build()
+        val notificationId = NotificationConstants.NOTIFICATION_ID_COMPLETION_BASE + (promptId.hashCode() % 1000)
+        notificationManager.notify(notificationId, notification)
+        DebugLogger.i(TAG, "Showed failure notification for promptId ${Obfuscator.promptId(promptId)}")
+    }
+
+    /**
+     * The user abandoned the pending job (cancel / manual disconnect /
+     * logout): drop the pending record and the ongoing notification so
+     * nothing is recovered or notified for it later.
+     */
+    fun abandonPendingGeneration(context: Context) {
+        clearPendingGeneration(context)
+        cancelGeneratingNotification(context)
     }
 
     /**

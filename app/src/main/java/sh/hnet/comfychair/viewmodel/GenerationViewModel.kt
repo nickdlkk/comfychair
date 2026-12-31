@@ -27,7 +27,9 @@ import sh.hnet.comfychair.connection.WebSocketMessage
 import sh.hnet.comfychair.connection.WebSocketState
 import sh.hnet.comfychair.queue.JobRegistry
 import sh.hnet.comfychair.notification.GenerationForegroundService
+import sh.hnet.comfychair.notification.KeepAlivePolicy
 import sh.hnet.comfychair.notification.NotificationHelper
+import sh.hnet.comfychair.notification.NotificationPermission
 import sh.hnet.comfychair.queue.JobStatus
 import sh.hnet.comfychair.queue.QueueSnapshot
 import sh.hnet.comfychair.storage.AppSettings
@@ -182,6 +184,10 @@ class GenerationViewModel : ViewModel() {
         if (_generationState.value.isGenerating) {
             DebugLogger.d(TAG, "Restored active generation, checking completion immediately")
             checkServerForCompletion()
+        } else {
+            // Cold start after a kill: the generation state may be gone but
+            // the pending record (saved at submit) survives — recover from it
+            recoverPendingGeneration()
         }
     }
 
@@ -661,6 +667,9 @@ class GenerationViewModel : ViewModel() {
         generationOwnerId = ownerId
         generationContentType = contentType
 
+        // First generation is when the notification prompt makes sense
+        NotificationPermission.requestIfNeeded(context)
+
         // Ensure connection before starting - will try to reconnect if needed
         // Dialog is shown by ensureConnection if reconnection fails
         ConnectionManager.ensureConnection(context) { connected ->
@@ -736,6 +745,17 @@ class GenerationViewModel : ViewModel() {
                     JobRegistry.registerJob(promptId, ownerId, generationContentType)
                     // Save JobRegistry state for persistence
                     applicationContext?.let { ctx -> JobRegistry.saveState(ctx) }
+                    // Keep-alive from submit time: a queued job whose
+                    // ExecutionStart arrives while backgrounded must already
+                    // be covered by the foreground service + pending record.
+                    applicationContext?.let { ctx ->
+                        GenerationForegroundService.notifyGenerationStarted(
+                            context = ctx,
+                            ownerId = ownerId,
+                            contentType = generationContentType.name,
+                            promptId = promptId
+                        )
+                    }
                 }
 
                 // It failed already, before this answer came: report it, and there's nothing to wait for
@@ -808,6 +828,14 @@ class GenerationViewModel : ViewModel() {
                 DebugLogger.i(TAG, "Generation canceled successfully")
             } else {
                 DebugLogger.w(TAG, "Failed to cancel generation")
+            }
+            // User abandoned the job: no recovery, no completion notification
+            applicationContext?.let { ctx ->
+                val pending = NotificationHelper.getPendingGeneration(ctx)
+                if (pending != null && (promptId == null || pending.promptId == promptId)) {
+                    NotificationHelper.abandonPendingGeneration(ctx)
+                    GenerationForegroundService.stop(ctx)
+                }
             }
             resetGenerationState()
             dispatchEvent(GenerationEvent.GenerationCanceled)
@@ -909,7 +937,14 @@ class GenerationViewModel : ViewModel() {
     /** Stop tracking a job that left the queue without running; a screen waiting for it stops waiting. */
     private fun forgetJob(promptId: String) {
         JobRegistry.removeJob(promptId)
-        applicationContext?.let { JobRegistry.saveState(it) }
+        applicationContext?.let { ctx ->
+            JobRegistry.saveState(ctx)
+            val pending = NotificationHelper.getPendingGeneration(ctx)
+            if (pending?.promptId == promptId) {
+                NotificationHelper.abandonPendingGeneration(ctx)
+                GenerationForegroundService.stop(ctx)
+            }
+        }
         if (_generationState.value.promptId == promptId) {
             resetGenerationState()
             dispatchEvent(GenerationEvent.GenerationCanceled)
@@ -1117,6 +1152,40 @@ class GenerationViewModel : ViewModel() {
     }
 
     /**
+     * Recover a generation that was pending when the process died: restore
+     * it as the active generation and check /history for its result.
+     * No-op when there is no pending record (including after a manual
+     * disconnect/logout/cancel, which clears it), when a generation is
+     * already tracked, or when the job was already notified.
+     */
+    fun recoverPendingGeneration() {
+        val context = applicationContext ?: return
+        val pending = NotificationHelper.getPendingGeneration(context)
+        val shouldRecover = KeepAlivePolicy.shouldRecoverPendingGeneration(
+            hasPendingGeneration = pending != null,
+            alreadyGenerating = _generationState.value.isGenerating,
+            alreadyNotified = pending != null && NotificationHelper.hasNotified(context, pending.promptId)
+        )
+        if (!shouldRecover || pending == null) return
+        DebugLogger.i(TAG, "Recovering pending generation ${Obfuscator.promptId(pending.promptId)}")
+        val contentType = try {
+            ContentType.valueOf(pending.contentType)
+        } catch (e: IllegalArgumentException) {
+            ContentType.IMAGE
+        }
+        generationOwnerId = pending.ownerId
+        generationContentType = contentType
+        _generationState.value = GenerationState(
+            isGenerating = true,
+            promptId = pending.promptId,
+            ownerId = pending.ownerId,
+            contentType = contentType
+        )
+        saveGenerationState(context)
+        checkServerForCompletion()
+    }
+
+    /**
      * Restore generation state from SharedPreferences
      */
     private fun restoreGenerationState(context: Context) {
@@ -1147,8 +1216,13 @@ class GenerationViewModel : ViewModel() {
      * Logout - close connections and reset state
      */
     fun logout() {
-        // Clear JobRegistry persisted state
-        applicationContext?.let { JobRegistry.clearPersistedState(it) }
+        // Clear JobRegistry persisted state; a manual disconnect abandons
+        // any pending job so it is not recovered on the next login
+        applicationContext?.let { ctx ->
+            JobRegistry.clearPersistedState(ctx)
+            NotificationHelper.abandonPendingGeneration(ctx)
+            GenerationForegroundService.stop(ctx)
+        }
 
         // Logout from server (sets flag to prevent auto-reconnect, clears all caches including JobRegistry)
         ConnectionManager.logout()

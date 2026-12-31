@@ -1054,6 +1054,9 @@
     <string name="notification_image_ready">Image ready</string>
     <string name="notification_video_ready">Video ready</string>
     <string name="notification_tap_to_view">Tap to view</string>
+    <string name="notification_generation_failed">Generation failed</string>
+    <string name="notification_generation_failed_text">Tap to open ComfyChair</string>
+    <string name="notification_generating_percent">Generating… %1$d%%</string>
     <string name="server_workflow_import">Import from server</string>
     <string name="server_workflow_refresh">Refresh saved workflows</string>
     <string name="server_workflow_search">Search saved workflows</string>

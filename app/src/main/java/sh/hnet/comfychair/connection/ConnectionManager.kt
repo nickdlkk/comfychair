@@ -892,8 +892,16 @@ object ConnectionManager {
         }
 
         // Android cuts the network of an app in the background, so retrying there only uses up the attempts and ends
-        // in the connection lost dialog: wait until the app is back (MainContainerActivity.onResume)
-        if (!isAppStarted()) {
+        // in the connection lost dialog: wait until the app is back (MainContainerActivity.onResume).
+        // Exception: while a generation is pending, the foreground service holds wake/Wi-Fi locks,
+        // so the network stays up and reconnecting in the background is how the completion
+        // event (and its notification) is heard at all.
+        val hasPendingGeneration = _applicationContext?.let {
+            sh.hnet.comfychair.notification.NotificationHelper.hasPendingGeneration(it)
+        } ?: false
+        if (!isAppStarted() &&
+            !sh.hnet.comfychair.notification.KeepAlivePolicy.shouldReconnectInBackground(hasPendingGeneration)
+        ) {
             // On the main thread, so this check and onResume can't pass each other
             scope.launch {
                 if (isAppStarted()) {

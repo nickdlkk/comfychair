@@ -6,7 +6,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +48,12 @@ class GenerationForegroundService : Service() {
     private var webSocketMessagesJob: Job? = null
     private var webSocketStateJob: Job? = null
 
+    // Held while a generation is pending so the CPU/Wi-Fi stay up in the
+    // background and the WebSocket (and its completion event) survives.
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var lastProgressPercent: Int? = null
+
     // Pending generation info from SharedPreferences (survives service restarts)
     private var pendingPromptId: String? = null
     private var pendingOwnerId: String? = null
@@ -53,6 +61,10 @@ class GenerationForegroundService : Service() {
 
     companion object {
         private const val TAG = "GenFgService"
+
+        // Safety cap so a wedged job cannot hold the CPU forever; refreshed
+        // implicitly by the service being restarted per generation.
+        private const val WAKE_LOCK_TIMEOUT_MS = 2 * 60 * 60 * 1000L
 
         // Intent action to start this service
         const val ACTION_START = "sh.hnet.comfychair.action.START_GENERATION_SERVICE"
@@ -94,7 +106,16 @@ class GenerationForegroundService : Service() {
                 putExtra(EXTRA_CONTENT_TYPE, contentType)
                 putExtra(EXTRA_PROMPT_ID, promptId)
             }
-            context.startService(intent)
+            // Must be startForegroundService: the service may not be running
+            // yet, and a plain startService from a backgrounded app is
+            // rejected on Android 8+ (and never promotes to foreground).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            // Fallback poll in case the process is killed anyway
+            GenerationCheckWorker.schedule(context)
         }
 
         /**
@@ -111,6 +132,8 @@ class GenerationForegroundService : Service() {
 
         // Create notification channels
         NotificationHelper.createNotificationChannels(this)
+
+        acquireLocks()
 
         // Start in foreground immediately with a placeholder notification
         startForegroundWithNotification()
@@ -160,7 +183,46 @@ class GenerationForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         DebugLogger.d(TAG, "onDestroy")
+        releaseLocks()
         serviceScope.cancel()
+    }
+
+    private fun acquireLocks() {
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "ComfyChair:generation"
+            ).apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = wifiManager.createWifiLock(
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ComfyChair:generation"
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+            DebugLogger.d(TAG, "Wake/Wi-Fi locks acquired")
+        } catch (e: Exception) {
+            DebugLogger.w(TAG, "Failed to acquire locks: ${e.message}")
+        }
+    }
+
+    private fun releaseLocks() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (e: Exception) {
+            DebugLogger.w(TAG, "WakeLock release failed: ${e.message}")
+        }
+        wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (e: Exception) {
+            DebugLogger.w(TAG, "WifiLock release failed: ${e.message}")
+        }
+        wifiLock = null
     }
 
     /**
@@ -232,11 +294,35 @@ class GenerationForegroundService : Service() {
             }
             is WebSocketMessage.ExecutionError -> {
                 DebugLogger.i(TAG, "WS: ExecutionError for promptId=${Obfuscator.promptId(message.promptId ?: "")}")
-                // If this is our pending job, show error and stop
+                // If this is our pending job, notify the failure and stop
                 if (message.promptId == promptId && promptId != null) {
                     DebugLogger.i(TAG, "Generation error for pending job, stopping service")
+                    val decision = KeepAlivePolicy.terminalNotification(
+                        succeeded = false,
+                        failed = true,
+                        alreadyNotified = NotificationHelper.hasNotified(this, promptId)
+                    )
                     NotificationHelper.cancelGeneratingNotification(this)
+                    NotificationHelper.clearPendingGeneration(this)
+                    pendingPromptId = null
+                    pendingOwnerId = null
+                    pendingContentType = null
+                    if (decision == KeepAlivePolicy.TerminalNotification.FAILURE) {
+                        NotificationHelper.markNotified(this, promptId)
+                        NotificationHelper.showFailureNotification(this, promptId)
+                    }
                     stopSelf()
+                }
+            }
+            is WebSocketMessage.Progress -> {
+                // Progress carries no promptId; it belongs to whatever is
+                // executing, which is our pending job while we are running.
+                val percent = KeepAlivePolicy.progressPercent(message.value, message.max)
+                if (percent != null && percent != lastProgressPercent && ownerId != null) {
+                    lastProgressPercent = percent
+                    NotificationHelper.showGeneratingNotification(
+                        this, ownerId, contentType ?: "IMAGE", percent
+                    )
                 }
             }
             is WebSocketMessage.ExecutionStart -> {
@@ -247,7 +333,7 @@ class GenerationForegroundService : Service() {
                 }
             }
             else -> {
-                // Ignore: Progress, Status, Executing, PreviewImage, etc.
+                // Ignore: Status, Executing, PreviewImage, etc.
             }
         }
     }

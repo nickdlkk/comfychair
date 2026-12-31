@@ -22,6 +22,7 @@ import sh.hnet.comfychair.cache.MediaStateHolder
 import sh.hnet.comfychair.cache.ResultThumbnails
 import sh.hnet.comfychair.connection.ConnectionManager
 import sh.hnet.comfychair.model.AuthCredentials
+import sh.hnet.comfychair.notification.NotificationPermission
 import sh.hnet.comfychair.navigation.MainRoute
 import sh.hnet.comfychair.repository.GalleryRepository
 import sh.hnet.comfychair.storage.AppSettings
@@ -104,8 +105,17 @@ class MainContainerActivity : ComponentActivity() {
         // the session-expired dialog remains dismissible via Return to Login.
     }
 
+    // POST_NOTIFICATIONS launcher; the request itself fires on first
+    // generation (see NotificationPermission), not on app open
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        DebugLogger.i("MainContainer", "POST_NOTIFICATIONS granted=$granted")
+    }
+
     // Lifecycle methods
     override fun onCreate(savedInstanceState: Bundle?) {
+        NotificationPermission.register(notificationPermissionLauncher)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // Before anything is shown: after an update, the main screens offer What's new once
@@ -328,10 +338,15 @@ class MainContainerActivity : ComponentActivity() {
         // Check if there's a pending generation that may have completed while in background
         if (isGenerating) {
             generationViewModel.checkServerForCompletion()
+        } else {
+            // Process was killed while backgrounded: recover from the
+            // persisted pending record and check /history for the result
+            generationViewModel.recoverPendingGeneration()
         }
     }
 
     override fun onDestroy() {
+        NotificationPermission.unregister(notificationPermissionLauncher)
         super.onDestroy()
         // ViewModel handles cleanup automatically via onCleared()
     }
